@@ -34,7 +34,6 @@ cp "$SOURCE/deviceinfo" "$STAGE/deviceinfo"
 cat >> "$STAGE/deviceinfo" <<'EOF'
 
 # PopkaPhone candidate overrides for Ubuntu Touch 24.04.
-deviceinfo_kernel_arch="arm64"
 deviceinfo_halium_version="11"
 deviceinfo_ubuntu_touch_release="24.04-2.x"
 deviceinfo_kernel_cmdline="${deviceinfo_kernel_cmdline} systempart=/dev/mapper/system"
