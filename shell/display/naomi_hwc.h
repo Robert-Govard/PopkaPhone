@@ -1,5 +1,5 @@
 // НаомиФон — драйвер экрана для Qt (eglfs device integration): Qt Quick рисует прямо в HWC2
-// через libhybris, без Mir и Lomiri. Включает режим панели (90 Гц по умолчанию) и считает реально
+// через libhybris, без Mir и Lomiri. Включает выбранный режим панели и считает реально
 // выведенные кадры. Подробности — docs/DISPLAY.md.
 #pragma once
 
@@ -12,6 +12,7 @@
 #include <QtEglFSDeviceIntegration/private/qeglfsdeviceintegration_p.h>
 
 #include <atomic>
+#include <map>
 #include <mutex>
 
 class QTimer;
@@ -70,6 +71,8 @@ private:
     void flushUpdates();   // поток интерфейса: отдать окнам отложенные кадры
     void readActiveConfig();
     bool applyConfig(int hz);
+    void readRefreshConfigs();
+    int otherRefresh(int hz) const;
     void driveRefresh();
 
     static NaomiHwcIntegration *s_instance;
@@ -90,6 +93,7 @@ private:
     int64_t m_refusedFrom = 0;
     QSizeF m_physicalMm;
     qreal m_density = 2.75;
+    std::map<int, int> m_refreshConfigs;
     PresentTimer m_timer;
 
     std::mutex m_hwcMutex;                // present() (поток отрисовки) и setDisplayMode() (интерфейс)

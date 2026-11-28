@@ -1,0 +1,65 @@
+name: Redmi sweet Ubuntu Touch candidate
+
+on:
+  push:
+    branches: [redmi-sweet-port]
+    paths:
+      - 'port/sweet/**'
+      - '.github/workflows/sweet-port.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Halium build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates cpio curl fakeroot flex git \
+            kmod libelf-dev libssl-dev libtinfo5 lz4 python2 python3 sudo unzip \
+            wget xz-utils pahole libbpf-dev img2simg jq zstd
+          sudo ln -sf /usr/bin/python2 /usr/bin/python
+      - name: Build sweet kernel and device adaptation
+        run: port/sweet/build.sh device
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-device-candidate
+          path: |
+            downloads/sweet/build-24.04/out/device_sweet.tar.xz
+            downloads/sweet/build-24.04/out/*.img
+            downloads/sweet/build-24.04/out/SHA256SUMS
+          retention-days: 7
+          compression-level: 0
+
+  rootfs:
+    needs: device
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install rootfs build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates curl fakeroot git img2simg jq python3 sudo wget xz-utils zstd
+      - uses: actions/download-artifact@v6
+        with:
+          name: sweet-device-candidate
+          path: downloads/sweet/build-24.04/out
+      - name: Build Ubuntu Touch 24.04 rootfs image
+        run: port/sweet/build.sh rootfs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-touch-24.04-candidate
+          path: |
+            downloads/sweet/build-24.04/out/*.img
+            downloads/sweet/build-24.04/out/*.img.zst
+            downloads/sweet/build-24.04/out/SHA256SUMS
+          retention-days: 7
+          compression-level: 0

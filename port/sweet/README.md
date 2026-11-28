@@ -1,0 +1,9 @@
+# Experimental Ubuntu Touch 24.04 port for Redmi Note 10 Pro (`sweet`)
+
+This is a build candidate, **not a tested flashable release**. It uses the Halium 11 kernel configuration, prebuilt DTB, and DTBO from [ubports-sweet/xiaomi-sweet](https://gitlab.com/ubports-sweet/xiaomi-sweet) with the current [UBports generic adaptation tools](https://gitlab.com/ubports/porting/community-ports/halium-generic-adaptation-build-tools) and the 24.04-2.x rootfs. The upstream port targeted Focal (20.04), while the other available flashable ZIP contains Xenial (16.04). No boot on `sweet` has been verified.
+
+The measured cutout is 74 × 93 pixels at x=503 on the user's 1080 × 2400 panel (MIUI V14.0.8.0.TKFMIXM). Its Android display modes are 60 and 120 Hz. These measurements do not establish HWC2 mode IDs under Ubuntu Touch.
+
+On an Ubuntu 22.04 or newer **x86_64 Linux** build host with at least 15 GB free, run `./prepare.sh` to stage the source, then `./build.sh` to build the device tarball and development rootfs images. The build scripts do not communicate with or flash a phone. Review all outputs and verify checksums before any install plan.
+
+The candidate still needs boot testing, udev permissions, HWC2, input, power, audio, radio, USB gadget, and video codec work. `tools/flash.sh` remains Pixel-only. Keep a full Android backup and recovery plan before any device test.

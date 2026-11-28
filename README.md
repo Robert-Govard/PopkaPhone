@@ -51,6 +51,8 @@ in real use.
 
 ## Quick start
 
+**Redmi Note 10 Pro (`sweet`):** see the [porting status and read-only preflight](docs/REDMI-NOTE-10-PRO.md). The Pixel images and flashing commands below must not be used on Redmi.
+
 You need a Pixel 5 whose bootloader can be unlocked; a computer with `adb`, `fastboot`, `python3`, `curl`, `unzip`,
 `zstd`, `ssh` (tested on macOS); for the desktop on a monitor — a Raspberry Pi 5, a microSD card and an HDMI monitor.
 

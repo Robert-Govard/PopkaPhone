@@ -76,10 +76,10 @@ Column {
         }
         NToggle {
             width: (parent.width - 8) / 2
-            label: "90 гц"
+            label: naomiHighRefresh + " гц"
             value: naomiDisplay.refreshHz.toFixed(0) + " гц"
-            on: naomiDisplay.refreshHz > 75
-            onClicked: naomiDisplay.setRefresh(on ? 60 : 90)
+            on: naomiDisplay.refreshHz > (60 + naomiHighRefresh) / 2
+            onClicked: naomiDisplay.setRefresh(on ? 60 : naomiHighRefresh)
         }
         NToggle {
             width: (parent.width - 8) / 2

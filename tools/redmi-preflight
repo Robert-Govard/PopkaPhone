@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Read-only inventory before adapting NaomiPhone to Redmi Note 10 Pro (sweet)."""
+import shutil
+import subprocess
+import sys
+import re
+
+
+def run(*args):
+    result = subprocess.run(args, text=True, capture_output=True, timeout=15, check=False)
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def main():
+    if not shutil.which("adb"):
+        sys.exit("Нужен adb (Android platform-tools). Телефон и прошивка не менялись.")
+    devices = []
+    for line in run("adb", "devices").splitlines()[1:]:
+        fields = line.split()
+        if len(fields) >= 2 and fields[1] == "device":
+            devices.append(fields[0])
+    if len(devices) != 1:
+        sys.exit(f"Нужен ровно один телефон с разрешённой отладкой ADB; сейчас: {len(devices)}.")
+    adb = ["adb", "-s", devices[0], "shell"]
+
+    def prop(name):
+        return run(*adb, "getprop", name) or "—"
+
+    device = prop("ro.product.device")
+    if device not in ("sweet", "sweetin"):
+        sys.exit(f"Подключён {device}, нужен Redmi Note 10 Pro (sweet/sweetin).")
+    print(f"Устройство: {device}")
+    for label, name in (
+        ("Android", "ro.build.version.release"),
+        ("SDK", "ro.build.version.sdk"),
+        ("Архитектура", "ro.product.cpu.abi"),
+        ("Сборка MIUI", "ro.build.version.incremental"),
+        ("Состояние verified boot", "ro.boot.verifiedbootstate"),
+    ):
+        print(f"{label}: {prop(name)}")
+    print(f"Ядро: {run(*adb, 'uname -r') or '—'}")
+    display = run(*adb, "dumpsys display")
+    modes = re.search(r"supportedModes \[(.*?)\], colorMode", display)
+    if modes:
+        frequencies = re.findall(r"fps=([0-9.]+)", modes.group(1))
+        print(f"Режимы Android: {', '.join(frequencies) or 'не найдены'} Гц")
+    density = re.search(r"density (\d+), [0-9.]+ x [0-9.]+ dpi", display)
+    if density:
+        print(f"Логическая плотность Android: {density.group(1)} dpi")
+    print(f"Система: {run(*adb, 'cat /etc/os-release 2>/dev/null | head -2') or 'Android (или /etc/os-release недоступен)'}")
+    for label, path in (
+        ("Режимы дисплея", "/sys/class/drm/card0-DSI-1/modes"),
+        ("Подсветка", "/sys/class/backlight"),
+        ("Зарядные устройства", "/sys/class/power_supply"),
+        ("Видеокодер", "/dev/video*"),
+    ):
+        value = run(*adb, f"ls {path} 2>/dev/null")
+        print(f"{label}: {value or 'не найдено / нет доступа'}")
+    print("\nЭто только опись. Pixel-образы из tools/images и tools/flash.sh для sweet не подходят.")
+
+
+if __name__ == "__main__":
+    main()

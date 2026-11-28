@@ -152,6 +152,9 @@ int main(int argc, char **argv)
     ctx->setContextProperty("naomiTerm", &term);
     ctx->setContextProperty("naomiForce", &force);
     ctx->setContextProperty("naomiDensity", density);
+    // Режимы панели задаются профилем устройства после проверки HWC2.
+    const int highRefresh = qEnvironmentVariableIntValue("NAOMI_HIGH_REFRESH");
+    ctx->setContextProperty("naomiHighRefresh", highRefresh > 60 ? highRefresh : 90);
     ctx->setContextProperty("naomiWaylandSocket", waylandSocket);
     ctx->setContextProperty("naomiTrace", trace.get());
     QObject::connect(&engine, &QQmlEngine::quit, &app, &QGuiApplication::quit);

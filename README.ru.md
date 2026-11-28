@@ -46,6 +46,8 @@
 
 ## С чего начать
 
+**Redmi Note 10 Pro (`sweet`):** [статус переноса и безопасная проверка устройства](docs/REDMI-NOTE-10-PRO.md). Pixel-прошивку и команды установки из следующего абзаца к Redmi не применять.
+
 **[docs/INSTALL.md](docs/INSTALL.md)** — установка с нуля по шагам: открыть загрузчик, `tools/images`,
 `tools/flash.sh`, `tools/naomi access`, `tools/naomi setup`, потом приставка и остальные экраны.
 

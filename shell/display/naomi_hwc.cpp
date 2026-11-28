@@ -34,10 +34,8 @@ NaomiHwcIntegration *NaomiHwcIntegration::s_instance = nullptr;
 
 namespace {
 
-// Режимы панели Pixel 5 (redfin), как их отдаёт composer: id 0 — 60 Гц, id 1 — 90 Гц.
-// Проверено device/hwcspike.py; docs/DISPLAY.md.
-hwc2_config_t configForHz(int hz) { return hz >= 75 ? 1 : 0; }
-int otherHz(int hz) { return hz >= 75 ? 60 : 90; }
+// У Pixel 5 id 0 — 60 Гц, id 1 — 90 Гц. На других панелях ID надо измерить,
+// а не угадывать по частоте (device/hwcspike.py).
 
 // Сколько кадров ждать после смены режима, прежде чем мерить, и сколько интервалов мерить.
 constexpr int kSettleFrames = 12;
@@ -153,11 +151,12 @@ void NaomiHwcIntegration::platformInit()
         qCWarning(lcNaomiHwc, "нет setActiveConfigWithConstraints — частота останется как есть");
 
     readActiveConfig();
+    readRefreshConfigs();
     m_panel = m_size;
     // Частоту включает поток отрисовки, когда кадры уже идут (driveRefresh): режим, заданный до
     // первого кадра, composer запоминает, а панель остаётся на старом. Qt сразу знает целевую.
     const QByteArray hz = qgetenv("NAOMI_REFRESH");
-    const int initialHz = hz.isEmpty() ? 90 : hz.toInt();
+    const int initialHz = hz.isEmpty() ? m_refreshConfigs.rbegin()->first : hz.toInt();
     m_refreshHz = initialHz;
     requestRefresh(initialHz);
 
@@ -185,21 +184,58 @@ void NaomiHwcIntegration::platformInit()
            initialHz);
 }
 
+void NaomiHwcIntegration::readRefreshConfigs()
+{
+    // Сохраняем поведение redfin. Для sweet нужны реальные ID из HWC2; неизвестные
+    // режимы не включаем до измерения на конкретной сборке Ubuntu Touch.
+    m_refreshConfigs = {{60, 0}, {90, 1}};
+    const QByteArray device = qgetenv("NAOMI_DEVICE");
+    if (device == "sweet" || device == "sweetin")
+        m_refreshConfigs.clear();
+    for (const int hz : {60, 90, 120}) {
+        const QByteArray value = qgetenv(qPrintable(QStringLiteral("NAOMI_HWC_CONFIG_%1").arg(hz)));
+        if (value.isEmpty())
+            continue;
+        bool ok = false;
+        const int id = value.toInt(&ok);
+        if (ok && id >= 0)
+            m_refreshConfigs[hz] = id;
+        else
+            qCWarning(lcNaomiHwc, "неверный HWC config для %d Гц: %s", hz, value.constData());
+    }
+    if (m_refreshConfigs.empty()) {
+        // Активный режим безопаснее, чем отправлять composer случайный ID.
+        m_refreshConfigs[60] = -1;
+        qCWarning(lcNaomiHwc, "ID режимов панели неизвестны; переключение частоты выключено");
+    }
+}
+
+int NaomiHwcIntegration::otherRefresh(int hz) const
+{
+    for (const auto &[candidate, id] : m_refreshConfigs)
+        if (candidate != hz && id >= 0)
+            return candidate;
+    return 0;
+}
+
 void NaomiHwcIntegration::readActiveConfig()
 {
     HWC2DisplayConfig *c = hwc2_compat_display_get_active_config(m_display);
     if (!c)
         qFatal("naomi.hwc: нет активного режима дисплея");
     m_size = QSize(c->width, c->height);
-    // dpi из composer; если пустой — паспорт Pixel 5: 432 точки на дюйм
-    const qreal dpiX = c->dpiX > 1 ? c->dpiX : 432, dpiY = c->dpiY > 1 ? c->dpiY : 432;
+    // При отсутствии dpi у composer плотность задаётся через NAOMI_DENSITY.
+    const QByteArray device = qgetenv("NAOMI_DEVICE");
+    const qreal fallbackDpi = (device == "sweet" || device == "sweetin") ? 395 : 432;
+    const qreal dpiX = c->dpiX > 1 ? c->dpiX : fallbackDpi;
+    const qreal dpiY = c->dpiY > 1 ? c->dpiY : fallbackDpi;
     m_physicalMm = QSizeF(c->width / dpiX * 25.4, c->height / dpiY * 25.4);
     free(c);
 }
 
 bool NaomiHwcIntegration::requestRefresh(int hz)
 {
-    if (!m_setConfigSym || (hz != 60 && hz != 90))
+    if (!m_setConfigSym || m_refreshConfigs.count(hz) == 0 || m_refreshConfigs.at(hz) < 0)
         return false;
     m_requestHz = hz;
     return true;
@@ -212,7 +248,7 @@ bool NaomiHwcIntegration::applyConfig(int hz)
     VsyncConstraints constraints{0, false};
     VsyncTimeline timeline{};
     const int32_t err = reinterpret_cast<SetActiveConfigFn>(m_setConfigSym)(
-        hwcDisplay, configForHz(hz), &constraints, &timeline);
+        hwcDisplay, m_refreshConfigs.at(hz), &constraints, &timeline);
     if (err != 0)
         qCWarning(lcNaomiHwc, "режим %d Гц: composer отказал (ошибка %d)", hz, err);
     return err == 0;
@@ -268,10 +304,11 @@ void NaomiHwcIntegration::driveRefresh()
                m_switch == Switch::Resettling ? " (после толчка)" : "");
         m_switch = Switch::Idle;
         m_rechecks = 0;
-    } else if (m_switch == Switch::Settling) {
+    } else if (m_switch == Switch::Settling && otherRefresh(m_targetHz)) {
+        const int alternate = otherRefresh(m_targetHz);
         qCInfo(lcNaomiHwc, "частота %d Гц: панель даёт %.2f мс — толчок через %d Гц", m_targetHz,
-               measuredMs, otherHz(m_targetHz));
-        applyConfig(otherHz(m_targetHz));
+               measuredMs, alternate);
+        applyConfig(alternate);
         m_switch = Switch::Kicking;
         m_framesSinceSwitch = 0;
     } else {

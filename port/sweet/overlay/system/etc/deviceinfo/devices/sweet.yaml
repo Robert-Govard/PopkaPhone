@@ -1,0 +1,15 @@
+sweet:
+    PrettyName: Redmi Note 10 Pro
+    DeviceType: phone
+    GridUnit: 21
+    SupportedOrientations:
+        - Portrait
+        - Landscape
+        - InvertedLandscape
+    CollapsedPanelHeight: 101
+    DisplayCutoutsCollapsed:
+        - 503 0 74 93
+    DisplayCutoutsCollapsedLight:
+        - 503 0 74 93
+    DisplayCutoutsExpanded:
+        - 503 0 74 93

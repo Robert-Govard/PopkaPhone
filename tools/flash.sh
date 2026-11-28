@@ -67,10 +67,14 @@ check_redfin() {
 to_bootloader() {
   one_device
   if [ -n "$(fastboot_serial)" ]; then
+    [ "$(getvar product)" = redfin ] || die "Pixel-образы нельзя применять к $(getvar product). Для sweet см. docs/REDMI-NOTE-10-PRO.md"
     if [ "$(getvar is-userspace)" = yes ]; then fastboot reboot-bootloader; wait_fastboot no; fi
     return 0
   fi
   [ -n "$(adb_serial)" ] || die "телефон не виден ни в ADB, ни в fastboot. Выключи его и зажми питание + громкость вниз"
+  local product
+  product=$(adb shell getprop ro.product.device 2>/dev/null | tr -d '\r')
+  [ "$product" = redfin ] || die "Pixel-образы нельзя применять к $product. Для sweet см. docs/REDMI-NOTE-10-PRO.md"
   say "ADB → перезагрузка в загрузчик"
   # Ubuntu Touch: adb reboot без root не срабатывает («Permission denied») — тогда через sudo; с паролем на sudo
   # (до device/dev-access.sh) — кнопками или самому: adb shell -t sudo reboot bootloader
@@ -94,6 +98,12 @@ cmd_status() {
 }
 
 cmd_stock() {
+  one_device
+  if [ -n "$(fastboot_serial)" ]; then
+    check_redfin
+  elif [ -n "$(adb_serial)" ]; then
+    [ "$(adb shell getprop ro.product.device 2>/dev/null | tr -d '\r')" = redfin ] || die "stock предназначен только для Pixel 5"
+  fi
   [ -f "$FACTORY_ZIP" ] || die "нет $FACTORY_ZIP"
   say "проверка контрольной суммы заводского образа"
   echo "$FACTORY_SHA  $FACTORY_ZIP" | shasum -a 256 -c - >/dev/null || die "SHA-256 заводского образа не совпал"
