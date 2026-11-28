@@ -13,6 +13,7 @@ class Charge : public BusObject
 {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.naomi.Phone.Charge")
+    Q_PROPERTY(bool Supported READ supported)
     Q_PROPERTY(QString Mode READ mode)        // daily (75–80 %), dock (45–55 %), custom (Upper/Lower), off (до 100 %)
     Q_PROPERTY(int Upper READ upper)          // «Своё»: заряжать до
     Q_PROPERTY(int Lower READ lower)          // «Своё»: снова заряжать ниже
@@ -33,6 +34,8 @@ class Charge : public BusObject
 
 public:
     explicit Charge(QObject *parent = nullptr);
+
+    bool supported() const { return m_supported; }
 
     QString mode() const { return prop("Mode").toString(); }
     int upper() const { return prop("Upper").toInt(); }
@@ -75,6 +78,7 @@ private:
     void applyDefender();
 
     QTimer m_timer, m_soon;
+    bool m_supported = false;
     qint64 m_lastFull = 0, m_lastCal = 0, m_serialSince = 0;
     QString m_serial;
     Cal m_cal = Cal::None;

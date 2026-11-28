@@ -116,6 +116,14 @@ Charge::Charge(QObject *parent)
         m_calSince = now;
     set("LastFull", m_lastFull);
     set("NextCalibration", qlonglong(0));
+    m_supported = QFile::exists(QString(CHARGER) + "charge_stop_level") &&
+                  QFile::exists(QString(CHARGER) + "charge_start_level");
+    set("Supported", m_supported);
+    if (!m_supported) {
+        set("State", "unsupported");
+        qCInfo(lcCharge, "пороги зарядки Google отсутствуют — управление зарядом выключено");
+        return;
+    }
     if (!s.contains("lastCal"))
         save();
 
@@ -201,6 +209,8 @@ void Charge::applyDefender()
 
 void Charge::tick()
 {
+    if (!m_supported)
+        return;
     const QString b = BATTERY;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const int level = int(sysNum(b + "capacity", -1));
@@ -377,6 +387,8 @@ void Charge::tick()
 
 void Charge::SetMode(const QString &m)
 {
+    if (!m_supported)
+        return;
     if (m != "daily" && m != "dock" && m != "custom" && m != "off")
         return;
     set("Mode", m);
@@ -386,6 +398,8 @@ void Charge::SetMode(const QString &m)
 
 void Charge::SetLimits(int up, int lo)
 {
+    if (!m_supported)
+        return;
     up = std::clamp(up, 50, 100);
     lo = std::clamp(lo, 20, up - 5);
     set("Upper", up);
@@ -397,6 +411,8 @@ void Charge::SetLimits(int up, int lo)
 
 void Charge::SetOption(const QString &name, bool on)
 {
+    if (!m_supported)
+        return;
     static const QHash<QString, QString> props = {
         {"heat", "Heat"}, {"defender", "Defender"}, {"calibrate", "Calibrate"}, {"lowoff", "LowOff"}};
     const QString p = props.value(name);
@@ -411,6 +427,8 @@ void Charge::SetOption(const QString &name, bool on)
 
 void Charge::ChargeFull(bool on)
 {
+    if (!m_supported)
+        return;
     set("FullOnce", on);
     m_fullSawPlug = on && m_plugged;
     m_fullReachedAt = 0;

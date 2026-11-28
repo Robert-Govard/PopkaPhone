@@ -23,7 +23,18 @@ Item {
         { id: "custom", name: "Своё", up: ch.upper, lo: ch.lower, s: "сами" },
         { id: "off", name: "Без предела", up: 100, lo: 97, s: "как было" }]
     readonly property var mode: modes.find(m => m.id === ch.mode) || modes[0]
-    implicitHeight: col.height
+    implicitHeight: ch.supported ? col.height : unsupported.height
+
+    Text {
+        id: unsupported
+        visible: !page.ch.supported
+        width: page.width
+        wrapMode: Text.WordWrap
+        color: DeskStyle.muted
+        font.family: DeskStyle.mono
+        font.pixelSize: 13
+        text: "Управление зарядом для этого телефона пока не настроено. Система заряжает батарею штатно."
+    }
 
     Timer {
         interval: 2000
@@ -143,6 +154,7 @@ Item {
 
     Column {
         id: col
+        visible: page.ch.supported
         width: page.width
         spacing: 22
 

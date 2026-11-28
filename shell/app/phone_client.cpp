@@ -140,7 +140,7 @@ void BusMirror::apply(const QVariantMap &values)
 
 PhoneClient::PhoneClient()
     : m_battery(new BusMirror("Battery", {{"percent", 0}, {"state", "unknown"}, {"charging", false}}, {}, this))
-    , m_charge(new BusMirror("Charge", {{"mode", "daily"}, {"upper", 70}, {"lower", 60}, {"heat", true},
+    , m_charge(new BusMirror("Charge", {{"supported", false}, {"mode", "daily"}, {"upper", 70}, {"lower", 60}, {"heat", true},
                                         {"defender", true}, {"calibrate", true}, {"lowOff", true}, {"fullOnce", false},
                                         {"state", "battery"}, {"warm", false}, {"stop", 100}, {"start", 0},
                                         {"lastFull", 0LL}, {"nextCalibration", 0LL}}, {}, this))
