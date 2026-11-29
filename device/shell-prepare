@@ -25,6 +25,19 @@
 #    — остановок 0.
 set -u
 
+# The Redmi port has not yet verified Pixel's touch controller, fingerprint IRQ,
+# disk scheduler, memory thresholds, or Android services. Set only the measured
+# backlight permission until those interfaces are checked on Ubuntu Touch.
+DEVICE=${NAOMI_DEVICE:-$(getprop ro.product.device 2>/dev/null || true)}
+case "$DEVICE" in
+    sweet|sweetin)
+        BL=${NAOMI_BACKLIGHT:-/sys/class/backlight/panel0-backlight/brightness}
+        [ -e "$BL" ] || { echo "backlight missing: $BL" >&2; exit 1; }
+        chgrp video "$BL" && chmod 664 "$BL" || exit 1
+        exit 0
+        ;;
+esac
+
 for i in $(seq 1 60); do
     [ "$(getprop init.svc.vendor.qti.hardware.display.composer 2>/dev/null)" = running ] && break
     sleep 0.5

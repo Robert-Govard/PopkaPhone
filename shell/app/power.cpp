@@ -1,6 +1,7 @@
 #include "power.h"
 
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QLoggingCategory>
@@ -19,8 +20,8 @@
 Q_LOGGING_CATEGORY(lcPower, "naomi.power")
 
 namespace {
-const char kBacklight[] = "/sys/class/backlight/panel0-backlight/brightness";
-const char kBacklightMax[] = "/sys/class/backlight/panel0-backlight/max_brightness";
+const QString kBacklight = qEnvironmentVariable("NAOMI_BACKLIGHT", QStringLiteral("/sys/class/backlight/panel0-backlight/brightness"));
+const QString kBacklightMax = QFileInfo(kBacklight).absolutePath() + QStringLiteral("/max_brightness");
 // Контроллер касаний: после выключения экрана он сбрасывает настройки — фильтр движения снова
 // включён (docs/SHELL.md, «Касания»). Права на запись даёт shell-prepare (группа android_input).
 // В малом питании панели ядро усыпляет контроллер и отдаёт его сопроцессору датчиков (SLPI) — касания
@@ -109,7 +110,7 @@ private:
             if (f.open(QIODevice::WriteOnly))
                 f.write(value);
             else
-                qCWarning(lcPower, "нет доступа к яркости %s", kBacklight);
+                qCWarning(lcPower, "нет доступа к яркости %s", qPrintable(kBacklight));
             lock.lock();
         }
     }
