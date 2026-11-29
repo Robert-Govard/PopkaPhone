@@ -6,4 +6,6 @@ The measured cutout is 74 × 93 pixels at x=503 on the user's 1080 × 2400 panel
 
 On an Ubuntu 22.04 or newer **x86_64 Linux** build host with at least 15 GB free, run `./prepare.sh` to stage the source, then `./build.sh` to build the device tarball and development rootfs images. The build scripts do not communicate with or flash a phone. Review all outputs and verify checksums before any install plan.
 
+The CI workflow builds the kernel and rootfs in separate jobs. The rootfs job checks the raw ext4 image with `e2fsck` and reads `/etc/os-release` directly from it; a small `sweet-rootfs-verification` artifact records the result. `ubuntu.img.zst` is the compressed raw ext4 image. The generated sparse `system.img` is discarded after verification because it can be recreated from the raw image with `img2simg`. Neither image has been boot-tested.
+
 The candidate still needs boot testing, udev permissions, HWC2, input, power, audio, radio, USB gadget, and video codec work. `tools/flash.sh` remains Pixel-only. Keep a full Android backup and recovery plan before any device test.

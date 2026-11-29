@@ -47,7 +47,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            ca-certificates curl fakeroot git img2simg jq python3 sudo wget xz-utils zstd
+            ca-certificates curl e2fsprogs fakeroot git img2simg jq python3 sudo wget xz-utils zstd
       - uses: actions/download-artifact@v6
         with:
           name: sweet-device-candidate
@@ -58,8 +58,14 @@ jobs:
         with:
           name: sweet-ubuntu-touch-24.04-candidate
           path: |
+            downloads/sweet/build-24.04/out/device_sweet.tar.xz
             downloads/sweet/build-24.04/out/*.img
             downloads/sweet/build-24.04/out/*.img.zst
             downloads/sweet/build-24.04/out/SHA256SUMS
           retention-days: 7
           compression-level: 0
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-rootfs-verification
+          path: downloads/sweet/build-24.04/out/VERIFICATION.txt
+          retention-days: 7

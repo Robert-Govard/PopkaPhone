@@ -28,9 +28,12 @@ if [ "$PHASE" = all ] || [ "$PHASE" = rootfs ]; then
     "$TOOLS/prepare-fake-ota.sh" "$OUT/device_sweet.tar.xz" "$WORK/ota"
     "$TOOLS/system-image-from-ota.sh" "$WORK/ota/ubuntu_command" "$OUT"
     mv "$OUT/rootfs.img" "$OUT/ubuntu.img"
+    "$HERE/verify-rootfs.sh" "$OUT/ubuntu.img" "$OUT/VERIFICATION.txt"
     zstd -T0 -12 --rm "$OUT/ubuntu.img"
+    # system.img is a sparse duplicate; it can be regenerated from ubuntu.img.
+    rm -f "$OUT/system.img"
 fi
 cd "$OUT"
-find . -maxdepth 1 -type f \( -name '*.img' -o -name '*.img.zst' -o -name '*.tar.xz' \) \
+find . -maxdepth 1 -type f \( -name '*.img' -o -name '*.img.zst' -o -name 'device_sweet.tar.xz' \) \
     -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
 echo "Candidate artifacts: $OUT"
