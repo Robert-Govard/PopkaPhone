@@ -22,6 +22,7 @@ Q_LOGGING_CATEGORY(lcPower, "naomi.power")
 namespace {
 const QString kBacklight = qEnvironmentVariable("NAOMI_BACKLIGHT", QStringLiteral("/sys/class/backlight/panel0-backlight/brightness"));
 const QString kBacklightMax = QFileInfo(kBacklight).absolutePath() + QStringLiteral("/max_brightness");
+const bool kSweet = qgetenv("NAOMI_DEVICE") == "sweet" || qgetenv("NAOMI_DEVICE") == "sweetin";
 // Контроллер касаний: после выключения экрана он сбрасывает настройки — фильтр движения снова
 // включён (docs/SHELL.md, «Касания»). Права на запись даёт shell-prepare (группа android_input).
 // В малом питании панели ядро усыпляет контроллер и отдаёт его сопроцессору датчиков (SLPI) — касания
@@ -149,7 +150,7 @@ Power::Power()
     m_adjust = m_settings.value("display/autoAdjust", 0.0).toReal();
     m_aod = m_settings.value("display/aod", false).toBool();
     m_powerKey = m_settings.value("display/powerKey", "lock").toString();
-    m_aodDeep = m_settings.value("display/aodDeep", true).toBool();
+    m_aodDeep = !kSweet && m_settings.value("display/aodDeep", true).toBool();
     const QByteArray env = qgetenv("NAOMI_SCREEN_TIMEOUT");
     m_timeoutSec = env.isEmpty() ? m_settings.value("display/timeout", 60).toInt() : env.toInt();
     if (const QByteArray deep = qgetenv("NAOMI_AOD_DEEP"); !deep.isEmpty())
@@ -170,8 +171,8 @@ Power::Power()
     writeBacklight();
     m_aodCurve.addCubicBezierSegment(QPointF(0.4, 0), QPointF(0.2, 1), QPointF(1, 1));
 
-    m_fingerFd = ::open(kFingerIrq, O_RDONLY | O_CLOEXEC);
-    if (m_fingerFd < 0) {
+    m_fingerFd = kSweet ? -1 : ::open(kFingerIrq, O_RDONLY | O_CLOEXEC);
+    if (m_fingerFd < 0 && !kSweet) {
         qCWarning(lcPower, "нет доступа к датчику отпечатка %s — из AOD будят только экран и кнопка", kFingerIrq);
     } else {
         m_finger = new QSocketNotifier(m_fingerFd, QSocketNotifier::Exception, this);
@@ -413,6 +414,8 @@ void Power::moved()
 
 void Power::setAodDeep(bool on)
 {
+    if (kSweet)
+        on = false;
     if (on == m_aodDeep)
         return;
     m_aodDeep = on;
@@ -587,6 +590,8 @@ void Power::applyTouchSettings()
 
 void Power::touchCommand(const char *command)
 {
+    if (kSweet)
+        return;
     QFile f(kTouchCmd);
     if (f.open(QIODevice::WriteOnly))
         f.write(command);
