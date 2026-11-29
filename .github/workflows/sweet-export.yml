@@ -1,0 +1,63 @@
+name: Export sweet image for local inspection
+
+on:
+  push:
+    branches: [redmi-sweet-port]
+    paths: ['.github/workflows/sweet-export.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  split-image:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: sweet-ubuntu-touch-24.04-candidate
+          run-id: 46245446383
+          github-token: ${{ github.token }}
+          path: incoming
+      - name: Check and split image
+        run: |
+          cd incoming
+          sha256sum -c SHA256SUMS
+          mkdir -p ../chunks
+          split -b 400M -d -a 2 ubuntu.img.zst ../chunks/ubuntu.img.zst.part
+          test -f ../chunks/ubuntu.img.zst.part02
+          test -f ../chunks/ubuntu.img.zst.part03
+          test ! -e ../chunks/ubuntu.img.zst.part04
+          sha256sum ../chunks/ubuntu.img.zst.part* > ../chunks/PART-SHA256SUMS
+          cp SHA256SUMS ../chunks/IMAGE-SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-image-part00
+          path: chunks/ubuntu.img.zst.part00
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-image-part01
+          path: chunks/ubuntu.img.zst.part01
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-image-part02
+          path: chunks/ubuntu.img.zst.part02
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-image-part03
+          path: chunks/ubuntu.img.zst.part03
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sweet-ubuntu-image-checksums
+          path: |
+            chunks/PART-SHA256SUMS
+            chunks/IMAGE-SHA256SUMS
+          retention-days: 7
