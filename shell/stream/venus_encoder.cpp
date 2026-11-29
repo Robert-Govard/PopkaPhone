@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "venus_encoder.h"
 
 #include <linux/dma-buf.h>
@@ -29,6 +30,13 @@ constexpr uint32_t kCidLowLatency = 0x00992038;
 // бит). На столе это текст движущегося окна — буквы двоятся и крошатся, вокруг цветные точки (docs/STREAM.md,
 // «Экономия битов»); 0 — выключена
 constexpr uint32_t kCidBitrateSavings = 0x00992083;
+// Старый msm_vidc (SM6150, ядро 4.14 — Redmi Note 10 Pro): своё вместо стандартных GOP_SIZE, FORCE_KEY_FRAME и
+// упакованного HEVC_MAX_QP (include/uapi/linux/v4l2-controls.h ядра, V4L2_CID_MPEG_MSM_VIDC_BASE + N)
+constexpr uint32_t kCidLegacyIdrPeriod = 0x00992005;
+constexpr uint32_t kCidLegacyNumPFrames = 0x00992006;
+constexpr uint32_t kCidLegacyRequestIFrame = 0x00992008;
+constexpr uint32_t kCidLegacyIQpMax = 0x00992069;
+constexpr uint32_t kCidLegacyPQpMax = 0x0099206a;
 
 int xioctl(int fd, unsigned long req, void *arg)
 {
@@ -57,12 +65,39 @@ VenusEncoder::~VenusEncoder()
 
 bool VenusEncoder::setControl(uint32_t id, int32_t value, const char *name)
 {
-    v4l2_control c{id, value};
-    if (xioctl(m_fd, VIDIOC_S_CTRL, &c) < 0) {
-        fprintf(stderr, "venus: настройка «%s» = %d: %s\n", name, value, strerror(errno));
-        return false;
+    // разведка: NAOMI_VENC_SKIP="0x992006,0x992035" — эти настройки не ставить (поиск той, что роняет прошивку)
+    if (const char *skip = getenv("NAOMI_VENC_SKIP")) {
+        char hex[16];
+        snprintf(hex, sizeof hex, "0x%x", id);
+        if (strstr(skip, hex)) {
+            fprintf(stderr, "venus: настройка «%s» пропущена (NAOMI_VENC_SKIP)\n", name);
+            return true;
+        }
     }
-    return true;
+    // разведка: NAOMI_VENC_SET="0x990a6b=4,0x990a67=14" — другое значение этих настроек
+    if (const char *set = getenv("NAOMI_VENC_SET")) {
+        char key[24];
+        snprintf(key, sizeof key, "0x%x=", id);
+        if (const char *at = strstr(set, key))
+            value = int32_t(strtol(at + strlen(key), nullptr, 0));
+    }
+    v4l2_control c{id, value};
+    if (xioctl(m_fd, VIDIOC_S_CTRL, &c) == 0)
+        return true;
+    const int err = errno;
+    // Старый драйвер (Redmi, ядро 4.14) уже диапазон: значение за краем — ставим ближайшее допустимое
+    v4l2_queryctrl q{};
+    q.id = id;
+    if (err == EINVAL && xioctl(m_fd, VIDIOC_QUERYCTRL, &q) == 0 && (value < q.minimum || value > q.maximum)) {
+        c.value = value < q.minimum ? q.minimum : q.maximum;
+        if (xioctl(m_fd, VIDIOC_S_CTRL, &c) == 0) {
+            fprintf(stderr, "venus: настройка «%s» = %d вне %d…%d — поставлено %d\n", name, value, q.minimum,
+                    q.maximum, c.value);
+            return true;
+        }
+    }
+    fprintf(stderr, "venus: настройка «%s» = %d: %s\n", name, value, strerror(err));
+    return false;
 }
 
 bool VenusEncoder::open(const Settings &s)
@@ -97,10 +132,18 @@ bool VenusEncoder::open(const Settings &s)
         return false;
     }
     m_layout = nv12Layout(s.width, s.height);
-    if (int(f.fmt.pix_mp.plane_fmt[0].bytesperline) != m_layout.stride
-        || f.fmt.pix_mp.plane_fmt[0].sizeimage != m_layout.size) {
+    const v4l2_plane_pix_format &plane = f.fmt.pix_mp.plane_fmt[0];
+    if (legacyDriver()) {
+        // старый msm_vidc строку не называет (bytesperline 0); буфер — не больше нашего (буферы уже выделены по нему)
+        if ((plane.bytesperline != 0 && int(plane.bytesperline) != m_layout.stride) || plane.sizeimage > m_layout.size) {
+            fprintf(stderr, "venus: раскладка NV12 старого драйвера не та: строка %u, буфер %u (ждали %d, ≤ %zu)\n",
+                    plane.bytesperline, plane.sizeimage, m_layout.stride, m_layout.size);
+            return false;
+        }
+        m_layout.size = plane.sizeimage;
+    } else if (int(plane.bytesperline) != m_layout.stride || plane.sizeimage != m_layout.size) {
         fprintf(stderr, "venus: раскладка NV12 не та, что ждали: строка %u, буфер %u\n",
-                f.fmt.pix_mp.plane_fmt[0].bytesperline, f.fmt.pix_mp.plane_fmt[0].sizeimage);
+                plane.bytesperline, plane.sizeimage);
         return false;
     }
 
@@ -108,7 +151,11 @@ bool VenusEncoder::open(const Settings &s)
     // Профиль Constrained Baseline: и декодер Mac (VideoToolbox в Chromium) не копит кадры «на всякий случай».
     bool ok = true;
     if (!s.hevc) {
-        ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_PROFILE, V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE,
+        // Прошивка Venus старого msm_vidc (Redmi, VIDEO.IR.1.2) Baseline и Constrained Baseline не берёт: настройка
+        // проходит, а при запуске прошивка падает (HFI SYS_ERROR). Main без B-кадров декодеру тоже не велит копить
+        ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_PROFILE,
+                         legacyDriver() ? V4L2_MPEG_VIDEO_H264_PROFILE_MAIN
+                                        : V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE,
                          "профиль");
         ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_LEVEL, V4L2_MPEG_VIDEO_H264_LEVEL_5_1, "уровень");
     }
@@ -117,10 +164,18 @@ bool VenusEncoder::open(const Settings &s)
     // Потолок квантования. У Qualcomm он один на H.264 и HEVC (номер — HEVC_MAX_QP) и упакован: QP опорного,
     // P- и B-кадров — по байту. Без него кодер на резкой смене всего кадра (окно появилось, анимация) уходил в QP
     // до 51 — кадр распадался на блоки; с ним кадр просто крупнее (замер 13 ноября 2026: docs/STREAM.md)
-    if (s.maxQp > 0)
-        ok &= setControl(V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP, s.maxQp | s.maxQp << 8 | s.maxQp << 16, "потолок QP");
+    // Старый msm_vidc (Redmi, ядро 4.14) упакованного потолка не знает — у него потолок свой у I- и P-кадров
+    if (s.maxQp > 0 && !setControl(V4L2_CID_MPEG_VIDEO_HEVC_MAX_QP, s.maxQp | s.maxQp << 8 | s.maxQp << 16, "потолок QP")) {
+        const bool legacy = setControl(kCidLegacyIQpMax, s.maxQp, "потолок QP I-кадров (старый драйвер)")
+                            & setControl(kCidLegacyPQpMax, s.maxQp, "потолок QP P-кадров (старый драйвер)");
+        if (!legacy)
+            fprintf(stderr, "venus: потолок QP не поставлен — кодер без него\n");
+    }
     // опорный кадр — только по просьбе (новый зритель): связь надёжная (TCP), кадры не теряются
-    ok &= setControl(V4L2_CID_MPEG_VIDEO_GOP_SIZE, 268435455, "группа кадров");
+    // Старый msm_vidc GOP_SIZE не знает: число P-кадров между опорными и каждый опорный — IDR
+    if (!setControl(V4L2_CID_MPEG_VIDEO_GOP_SIZE, 268435455, "группа кадров"))
+        ok &= setControl(kCidLegacyNumPFrames, 268435455, "P-кадров между опорными (старый драйвер)")
+              && setControl(kCidLegacyIdrPeriod, 1, "период IDR (старый драйвер)");
     setControl(kCidBitrateSavings, 0, "экономия битов");
     if (s.lowLatency)
         setControl(kCidLowLatency, 1, "малая задержка");
@@ -210,7 +265,10 @@ bool VenusEncoder::setOperatingRate(int rate)
 
 bool VenusEncoder::requestKeyFrame()
 {
-    return setControl(V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME, 1, "опорный кадр");
+    if (!m_legacyKeyFrame && setControl(V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME, 1, "опорный кадр"))
+        return true;
+    m_legacyKeyFrame = true;   // старый msm_vidc: свой запрос опорного кадра
+    return setControl(kCidLegacyRequestIFrame, 1, "опорный кадр (старый драйвер)");
 }
 
 bool VenusEncoder::setBitrate(int bitsPerSecond)
@@ -274,12 +332,58 @@ void VenusEncoder::close()
 
 VenusEncoder::Layout VenusEncoder::nv12Layout(int w, int h)
 {
+    if (legacyDriver())
+        return nv12LayoutLegacy(w, h);
     Layout l;
     l.stride = alignUp(w, 512);
     l.yScan = alignUp(h, 512);
     l.uvScan = alignUp((h + 1) / 2, 256);
     l.size = size_t(l.stride) * (l.yScan + l.uvScan);
     return l;
+}
+
+// Старый msm_vidc (SM6150, ядро 4.14 — Redmi Note 10 Pro): COLOR_FMT_NV12 прежних msm_media_info.h — строка по 128,
+// яркость по 32 строки, цветность по 16, в конце 4 КБ, всё по 4 КБ (720 × 1600 → 768 × (1600 + 800) + 4096)
+VenusEncoder::Layout VenusEncoder::nv12LayoutLegacy(int w, int h)
+{
+    Layout l;
+    l.stride = alignUp(w, 128);
+    l.yScan = alignUp(h, 32);
+    l.uvScan = alignUp((h + 1) / 2, 16);
+    l.size = size_t(alignUp(l.stride * (l.yScan + l.uvScan) + 4096, 4096));
+    return l;
+}
+
+// Какой драйвер у кодера — один раз: формат кадра 720 × 1600, и как драйвер называет строку NV12. Новый (Pixel,
+// ядро 4.19) — по 512, старый (Redmi, 4.14) строки не называет. Кодера нет — считаем новым (ошибку скажет open)
+bool VenusEncoder::legacyDriver()
+{
+    static const bool legacy = [] {
+        const int fd = ::open(kDevice, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            return false;
+        v4l2_format f{};
+        f.type = kCap;
+        f.fmt.pix_mp.width = 720;
+        f.fmt.pix_mp.height = 1600;
+        f.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_H264;
+        f.fmt.pix_mp.num_planes = 1;
+        bool old = false;
+        if (xioctl(fd, VIDIOC_S_FMT, &f) == 0) {
+            f = {};
+            f.type = kOut;
+            f.fmt.pix_mp.width = 720;
+            f.fmt.pix_mp.height = 1600;
+            f.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
+            f.fmt.pix_mp.num_planes = 1;
+            old = xioctl(fd, VIDIOC_S_FMT, &f) == 0 && f.fmt.pix_mp.plane_fmt[0].bytesperline != uint32_t(alignUp(720, 512));
+        }
+        ::close(fd);
+        if (old)
+            fprintf(stderr, "venus: старый драйвер msm_vidc — раскладка NV12 по 128/32/16, профиль H.264 Main\n");
+        return old;
+    }();
+    return legacy;
 }
 
 bool VenusEncoder::hasKeyNal(const std::vector<uint8_t> &d, bool hevc)

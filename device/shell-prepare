@@ -31,6 +31,12 @@ set -u
 DEVICE=${NAOMI_DEVICE:-$(getprop ro.product.device 2>/dev/null || true)}
 case "$DEVICE" in
     sweet|sweetin)
+        # composer дисплея на sweet (Lineage 18.1 vendor) — vendor.hwcomposer-2-4
+        for i in $(seq 1 60); do
+            [ "$(getprop init.svc.vendor.hwcomposer-2-4 2>/dev/null)" = running ] && break
+            sleep 0.5
+        done
+        ENC=$(readlink -f /dev/video/venus_enc 2>/dev/null) && [ -c "$ENC" ] && chgrp video "$ENC" && chmod 660 "$ENC"
         BL=${NAOMI_BACKLIGHT:-/sys/class/backlight/panel0-backlight/brightness}
         [ -e "$BL" ] || { echo "backlight missing: $BL" >&2; exit 1; }
         chgrp video "$BL" && chmod 664 "$BL" || exit 1

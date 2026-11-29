@@ -2059,7 +2059,7 @@ void StreamService::Worker::hello(int path)
         h = m_s->height[source];
     }
     QJsonObject json{{"width", w}, {"height", h}, {"fps", source == Desktop ? m_deskFps : 90},
-                     {"codec", m_hevc ? "hvc1" : "avc1.42E033"},
+                     {"codec", m_hevc ? "hvc1" : (VenusEncoder::legacyDriver() ? "avc1.4D0033" : "avc1.42E033")},
                      {"bitrate", m_bitrate}, {"name", "NaomiPhone"},
                      {"mode", source == Desktop ? "desktop" : "phone"},
                      {"gen", int(path < 0 ? ++m_helloGen : m_helloGen)}};

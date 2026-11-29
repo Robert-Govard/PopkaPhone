@@ -17,10 +17,13 @@ public:
     // Наибольшая «скорость работы» для кадра, к/с: драйвер считает нагрузку — блоков 16 × 16 в секунду при этой
     // скорости — и больше 1 958 400 (паспорт кодера SM7250) не запускает («Invalid argument» на запуске); кодер
     // сжимает тем быстрее, чем она выше (2400 × 1348: 75 — 11,2 мс, 120 — 8,6, 150 — 7,9)
+    // Паспорт кодера, блоков 16 × 16 в секунду: SM7250 (Pixel) — 1 958 400; SDM732G/sdmmagpie (Redmi, старый msm_vidc,
+    // msm_vidc_platform.c: «4k@30 Decode + 1080p@30 Encode») — 1 281 600: 1920 × 1080 на 235 там уже отказ
+    static int maxLoad() { return legacyDriver() ? 1281600 : 1958400; }
     static int maxOperatingRate(int width, int height)
     {
         const int blocks = ((width + 15) / 16) * ((height + 15) / 16);
-        return std::clamp(1958400 * 98 / 100 / blocks, 30, 240);
+        return std::clamp(maxLoad() * 98 / 100 / blocks, 30, 240);
     }
     // То же, но с местом для декодеров. Видеокодек у телефона один, и запас его частоты делят все сеансы: каждый
     // занимает блоков в секунду × «скорость работы». Кодер стола на наибольшей скорости (2400 × 1348 — 150) оставлял
@@ -30,7 +33,7 @@ public:
     static int sharedOperatingRate(int width, int height)
     {
         const int blocks = ((width + 15) / 16) * ((height + 15) / 16);
-        return std::clamp(1530000 / blocks, 30, maxOperatingRate(width, height));
+        return std::clamp(int(int64_t(maxLoad()) * 1530000 / 1958400 / blocks), 30, maxOperatingRate(width, height));
     }
 
     struct Settings {
@@ -87,6 +90,8 @@ public:
     // раскладка NV12 кодера для кадра w × h (SM7250: «512» — строка и строки яркости кратны 512, цветности — 256);
     // open() сверяет её с тем, что сказал драйвер
     static Layout nv12Layout(int w, int h);
+    static Layout nv12LayoutLegacy(int w, int h);   // старый msm_vidc (SM6150, ядро 4.14)
+    static bool legacyDriver();   // кодер на старом msm_vidc (Redmi): своя раскладка, профиль Main
 
 private:
     bool setControl(uint32_t id, int32_t value, const char *name);
@@ -98,4 +103,5 @@ private:
     size_t m_packetSize = 0;
     std::vector<Buffer> m_inputs, m_outputs;
     bool m_streaming = false;
+    bool m_legacyKeyFrame = false;   // старый msm_vidc: опорный кадр — своим запросом (REQUEST_IFRAME)
 };

@@ -131,7 +131,7 @@ def adb_device():
         if len(f) < 2 or f[1] != "device":
             continue
         name = next((x.split(":", 1)[1] for x in f[2:] if x.startswith("device:")), None)
-        if name in (None, "redfin"):
+        if name in (None, "redfin", "sweet"):
             devs.append(f[0])
     if len(devs) > 1:
         die(f"в ADB несколько устройств: {devs}")
