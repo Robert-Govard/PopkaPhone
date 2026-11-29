@@ -1,6 +1,6 @@
 # Перенос на Redmi Note 10 Pro (`sweet`)
 
-Статус: **подготовка порта, не готово к установке**. У пользователя глобальный `sweet` с обычным Android/MIUI. На самом телефоне оболочка ещё не запускалась. Не выполняйте `tools/images`, `tools/flash.sh stock`, `tools/flash.sh ubuntu` или `tools/naomi setup`: эти команды и образы предназначены для Pixel 5 `redfin`.
+Статус (30 ноября 2026): **Ubuntu Touch 24.04 загружается, оболочка PopkaPhone работает, трансляция стола на Mac идёт.** Ниже — как это поставлено и что ещё не сделано. Pixel-команды `tools/images`, `tools/flash.sh stock`, `tools/flash.sh ubuntu` и `tools/naomi setup` к Redmi по-прежнему не применять: установка `sweet` — по разделу «Установка (30 ноября 2026)». Записи ниже от 28–29 ноября — история подготовки; где она расходится с этим разделом, верен он.
 
 Проверка подключённого аппарата через ADB (28 ноября 2026): модель `M2101K6G`, MIUI `V14.0.8.0.TKFMIXM` на Android 13, ядро `4.14.190-perf-g7da93debc0ee`, 8 ГБ RAM, динамические разделы. Android сообщает режимы 1080 × 2400 при 60 и 120 Гц, логическую плотность 440 dpi и вырез камеры по центру в верхних 93 пикселях. На этой сборке есть `panel0-backlight` и `/dev/video0`…`/dev/video34`; чтение значений подсветки и батареи через непривилегированный ADB запрещено. Эти данные относятся к текущему Android: после установки Ubuntu Touch имена устройств и доступные функции нужно проверить снова.
 
@@ -40,4 +40,61 @@
 3. Под порт адаптировать `device/devroot.sh`, `device/install-shell.sh`, `device/naomi-usb`, `shell/naomid/charge.cpp`, `shell/app/power.cpp`, ввод, звук и модем. В этих местах сейчас есть пути и настройки Pixel (`soc:google,charger`, `panel0-backlight`, `sec_touchscreen`, сервисы Android). До проверки всех пунктов не выключать Lomiri и не ставить службы НаомиФона.
 4. Измерить режимы экрана, плотность, аппаратное сжатие H.264/HEVC и фактический предел кадров. Затем проверить отдельные службы и оболочку вручную, только после этого автоматизировать установку.
 
-Текущий безопасный шаг: проверить отчёт CI по новому rootfs и подготовить план резервного копирования и восстановления под точную разметку `sweet`. На телефоне по-прежнему MIUI; образы не прошивались.
+## Установка (30 ноября 2026)
+
+Проверено на этом аппарате (M2101K6G, загрузчик открыт, **anti-rollback 3**). Прошивка загрузчика и модема — MIUI 14
+V14.0.8.0 (Android 13); MIUI 12.5.9 firmware **не шить**: её индекс отката не проверен, ниже 3 — кирпич. Установка
+стирает телефон.
+
+1. fastbootd (из стокового recovery MIUI: `fastboot reboot fastboot`): `resize-logical-partition` system,
+   system_ext, product, vendor, odm до 0, `delete-logical-partition mi_ext`, затем `fastboot flash` этих пяти
+   разделов образами LineageOS 18.1 (`downloads/sweet/base/lineage-parts`, суммы — `downloads/sweet/install-SHA256SUMS`).
+2. Загрузчик: `boot` и `dtbo` — Halium 11 из CI этой ветки, `fastboot --disable-verity --disable-verification flash
+   vbmeta` (vbmeta Lineage), `recovery` — TWRP 3.7.1 (`twrp-3.7.1_12-0-sweet.img`).
+3. TWRP: `twrp format data` (f2fs без шифрования), `adb push ubuntu.img /data/ubuntu.img`. Корень можно сразу
+   увеличить: `e2fsck -fy`, `truncate -s 98G /data/ubuntu.img` (файл разреженный — место берётся по мере записи),
+   `resize2fs`.
+4. После первой загрузки — доступ (`tools/naomi access`, `device/dev-access.sh`), затем по шагам `tools/naomi setup`,
+   кроме `tools/naomi usb install` (`naomi-usb` писался под Pixel). Окружение устройства — drop-in
+   `/etc/systemd/system/naomi-shell.service.d/90-sweet.conf`:
+   `[Service]` / `Environment=NAOMI_DEVICE=sweet NAOMI_BACKLIGHT=/sys/class/backlight/panel0-backlight/brightness`.
+   Не в `~/naomi/shell.env` — его перезаписывает `tools/naomi run`. Без `NAOMI_DEVICE=sweet` оболочка шла по
+   веткам Pixel и падала (SEGV): `getprop ro.product.device` здесь — `halium_arm64`.
+
+### Цикл перезагрузок после старта Android
+
+Первая установка (29 ноября) перезагружалась каждые ~10 с: журнал обрывался через 1–2 с после старта LXC-контейнера,
+паники нет, pstore пуст (загрузчик Xiaomi стирает память). Причина найдена делением: контейнер держали
+(`/userdata/.hold-container`, drop-in `lxc-android-config`), лог ядра писали с `O_SYNC` в `/userdata/diag` и
+запускали контейнер вручную. Прошивки модема, ADSP и CDSP ни при чём; сброс уходит, если заменить пустым один файл —
+vendor `init.qcom.usb.rc`: Android перенастраивал USB-гаджет, и аппарат сбрасывался. В оверлее upstream-порта замена
+есть (`usr/share/halium-overlay/vendor`: свой `init.qcom.usb.rc`, `vndservicemanager`, `build.prop`), но с
+`deviceinfo_use_overlaystore` 24.04-шный `mount-halium-overlay` её не применял (и новые файлы оверлея — правила udev,
+`sweet.yaml` — не добавлял). `port/sweet/prepare.sh` теперь собирает без overlaystore и сливает оба каталога в
+`/opt/halium-overlay/vendor`. Образ с этой правкой из CI на телефоне ещё не проверен; на установленном аппарате
+оверлей разложен вручную тем же составом.
+
+### Трансляция (кодер Venus на ядре 4.14)
+
+Кодер старого `msm_vidc` (SDM732G, `sdmmagpie`) отличается от Pixel, `shell/stream/venus_encoder.cpp` узнаёт его сам
+(`legacyDriver()`): раскладка NV12 — строка по 128, яркость по 32 строки, цветность по 16, в конце 4 КБ (драйвер
+строку не называет); профиль H.264 — Main (Constrained Baseline драйвер принимает, а прошивка Venus
+VIDEO.IR.1.2-00054 при запуске падает — HFI SYS_ERROR); вместо `GOP_SIZE`, упакованного `HEVC_MAX_QP` и
+`FORCE_KEY_FRAME` — свои `NUM_P_FRAMES`/`IDR_PERIOD`, `I/P_FRAME_QP_MAX`, `REQUEST_IFRAME`; предел нагрузки —
+1 281 600 блоков/с (`msm_vidc_platform.c`, у Pixel 1 958 400), иначе стол 1080p — «Core can't support this load».
+Проверено: экран телефона 720 × 1600 (H.264) и стол 1920 × 1080 (H.264 и HEVC, 60 к/с), от кадра до сжатого
+14–20 мс, окно Mac показывает стол по Wi-Fi.
+
+### Что ещё на телефоне не так, как у Pixel
+
+- Корень — только чтение (так в Ubuntu Touch); `apt` на установленном аппарате идёт через обёртки
+  `/usr/local/bin/apt` и `apt-get` (открывают корень на время работы). Из сети пользователя `repo.ubports.com`
+  недоступен — пакеты среды сборки UBports шли через прокси на Mac (`ssh -R`).
+- Звука нет: `pulseaudio` не стартует. Экран — 60 Гц: ID режимов HWC2 для 120 Гц не сняты. `adbd` после
+  перезагрузки не поднимается — связь по Wi-Fi.
+- Нет: USB/IP в ядре (платы ESP32), `cgroup.freeze` (заморозка программ стола), порогов заряда (`soc:google,charger`),
+  глубокого AOD и пробуждения отпечатком. Правило касаний `90-naomi-touch.rules` — под сенсор Pixel.
+- Не проверены: звонки и SMS (SIM видна), камера, Bluetooth, сон и батарея, Waydroid, игры, приставка Pi и экраны
+  через неё.
+- Диагностика ещё стоит: `diag-kmsg.service`, drop-in `lxc-android-config.service.d/diag.conf`,
+  `/userdata/.force-adb`.
