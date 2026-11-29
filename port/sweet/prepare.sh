@@ -44,7 +44,8 @@ EOF
 cp "$SOURCE/xiaomi-sweet.dtb" "$STAGE/xiaomi-sweet.dtb"
 cp "$SOURCE/dtbo.img" "$STAGE/dtbo.img"
 rm -rf "$STAGE/overlay"
-cp -R "$HERE/overlay" "$STAGE/overlay"
+cp -R "$SOURCE/overlay" "$STAGE/overlay"
+cp -R "$HERE/overlay/." "$STAGE/overlay/"
 printf 'sweet source: %s\nadaptation tools: %s\nrelease: 24.04-2.x\n' \
     "$UPSTREAM_SHA" "$TOOLS_SHA" > "$STAGE/SOURCES.txt"
 echo "Prepared: $STAGE"
