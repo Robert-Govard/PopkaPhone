@@ -32,6 +32,11 @@ void DeskTestInput::Key(bool down, int qtKey, int modifiers, const QString &text
     m_input->key(down, qtKey, modifiers, text);
 }
 
+void DeskTestInput::Clipboard(const QString &text, bool paste)
+{
+    m_service->onClipboard(text, paste);
+}
+
 QString DeskTestInput::Screens()
 {
     const QJsonObject o{{"desk", m_service->enabled()}, {"connected", m_service->connected()},

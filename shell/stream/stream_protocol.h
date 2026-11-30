@@ -7,6 +7,7 @@
 // Сообщение: u32 длина (тип + тело), u8 тип, тело. Числа — little-endian, координаты — доли экрана (0…1).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace stream {
@@ -137,6 +138,9 @@ enum Type : uint8_t {
     ScreenLight = 42, // телефон → зритель, и по тихому пути: JSON {"id": экран, "auto": 1 — яркость экран ведёт сам (по
                     // своему датчику света), 0 — "level" (1…100 %)} — яркость экрана, у которого её можно ставить (в
                     // Screens у экрана "light": 1 — планшет приставки). После Screens и когда сменили («Экраны» стола)
+    Clipboard = 47, // буфер обмена, текст (docs/STREAM.md, «Буфер обмена»): u8 флаги (ClipboardPaste — сразу вставить:
+                    // Ctrl+V, как только текст лёг в буфер), UTF-8 текст до kClipboardMax байт. Зритель → телефон (в
+                    // Input): ⌘V окна Mac — его буфер; телефон → зритель (окну Mac, «mac»): буфер оболочки сменился
     ScreenWake = 46, // телефон → зритель, и по тихому пути: JSON {"id": экран, "on": 1} — в «Экранах» экран поставили
                     // на «стол» или «главный», а он не на связи: включи его (экран с "wake": 1 в Screens — телевизор
                     // приставки, docs/TV.md); на связь он выйдет сам (Screens) — и стол на нём появится по плану.
@@ -178,5 +182,8 @@ enum AudioFormat : uint8_t { AudioS16 = 1, AudioF32 = 2 };   // little-endian
 enum ScrollPhase : uint8_t { ScrollBegin = 0, ScrollUpdate = 1, ScrollEnd = 2 };
 enum NavAction : uint8_t { NavBack = 1, NavHome = 2, NavShade = 3 };
 enum PointerMods : uint8_t { PointerShift = 16, PointerCtrl = 32, PointerAlt = 64 };
+enum ClipboardFlags : uint8_t { ClipboardPaste = 1 };
+// предел текста буфера: входящее сообщение больше 1 МиБ телефон считает порчей и рвёт путь — с запасом под заголовки
+constexpr size_t kClipboardMax = 1000000;
 
 } // namespace stream

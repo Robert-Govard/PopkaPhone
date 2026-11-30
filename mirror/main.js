@@ -97,8 +97,10 @@ function createWindow() {
   return win;
 }
 
-// ⌘V: текст буфера Mac — странице (у неё модуля clipboard нет)
+// Буфер Mac (docs/STREAM.md, «Буфер обмена»): ⌘V — его текст странице (у неё модуля clipboard нет); буфер телефона
+// сменился — в буфер Mac
 ipcMain.handle('clipboard-text', () => clipboard.readText());
+ipcMain.handle('clipboard-write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text); });
 // где хранить обои заставки (docs/SCREENS.md) и какая частота у экрана — странице
 ipcMain.on('user-data', (e) => { e.returnValue = app.getPath('userData'); });
 ipcMain.on('screen-hz', (e) => { e.returnValue = screen.getPrimaryDisplay().displayFrequency || 60; });

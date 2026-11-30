@@ -3,6 +3,7 @@
 
 #include <QtCore/QDateTime>
 #include <QtCore/QLoggingCategory>
+#include <QtCore/QStringList>
 #include <QtCore/QThread>
 #include <QtCore/QTimer>
 #include <QtCore/qplugin.h>
@@ -51,6 +52,27 @@ using SetActiveConfigFn = int32_t (*)(void *display, uint32_t config, const Vsyn
 const char kSetConfigSymbol[] =
     "_ZN7android4HWC24impl7Display30setActiveConfigWithConstraintsEjRKNS_8hardware8graphics8"
     "composer4V2_415IComposerClient28VsyncPeriodChangeConstraintsEPNS6_25VsyncPeriodChangeTimelineE";
+
+// Старый HWC2 (Halium 11, sweet — проверено 30 ноября 2026, docs/REDMI-NOTE-10-PRO.md, «120 Гц»): constraints нет.
+// getConfigs() const отдаёт std::vector<std::shared_ptr<const Config>> (libc++): 24 байта, на arm64 — через x8,
+// как и структура того же размера. Элемент — shared_ptr, 16 байт {Config *, control *}. В Config: +8 id (uint32),
+// +12 ширина, +16 высота, +24 период vsync (int64, нс).
+struct OldConfigVector { char *begin; char *end; char *cap; };
+using GetConfigsFn = OldConfigVector (*)(void *display);
+using SetActiveConfigOldFn = int32_t (*)(void *display, const void *sharedConfig);
+const char kGetConfigsSymbol[] = "_ZNK4HWC27Display10getConfigsEv";
+const char kSetActiveSymbol[] = "_ZN4HWC27Display15setActiveConfigERKNSt3__110shared_ptrIKNS0_6ConfigEEE";
+constexpr size_t kSharedPtrSize = 16;
+static_assert(sizeof(void *) == 8, "смещения старого HWC2::Display::Config — для 64-битной сборки");
+
+const char *oldConfig(const void *sharedConfig)
+{
+    return *static_cast<char *const *>(sharedConfig);
+}
+uint32_t oldConfigId(const void *e) { return *reinterpret_cast<const uint32_t *>(oldConfig(e) + 8); }
+int32_t oldConfigWidth(const void *e) { return *reinterpret_cast<const int32_t *>(oldConfig(e) + 12); }
+int32_t oldConfigHeight(const void *e) { return *reinterpret_cast<const int32_t *>(oldConfig(e) + 16); }
+int64_t oldConfigPeriod(const void *e) { return *reinterpret_cast<const int64_t *>(oldConfig(e) + 24); }
 
 void frameSnapshot(NaomiFrameSnapshot *out)
 {
@@ -147,8 +169,28 @@ void NaomiHwcIntegration::platformInit()
 
     void *lib = android_dlopen("libhwc2_compat_layer.so", RTLD_NOW);
     m_setConfigSym = lib ? android_dlsym(lib, kSetConfigSymbol) : nullptr;
-    if (!m_setConfigSym)
-        qCWarning(lcNaomiHwc, "нет setActiveConfigWithConstraints — частота останется как есть");
+    if (!m_setConfigSym && lib) {
+        void *getConfigs = android_dlsym(lib, kGetConfigsSymbol);
+        m_setActiveSym = android_dlsym(lib, kSetActiveSymbol);
+        if (getConfigs && m_setActiveSym) {
+            void *hwcDisplay = *reinterpret_cast<void **>(m_display);  // hwc2_compat_display { HWC2::Display *self; }
+            const OldConfigVector v = reinterpret_cast<GetConfigsFn>(getConfigs)(hwcDisplay);
+            QStringList names;
+            for (char *e = v.begin; e && e + kSharedPtrSize <= v.end; e += kSharedPtrSize) {
+                if (!oldConfig(e))
+                    continue;
+                m_oldConfigs.push_back(e);
+                const int64_t period = oldConfigPeriod(e);
+                names << QStringLiteral("id=%1 %2×%3 %4 Гц").arg(oldConfigId(e)).arg(oldConfigWidth(e))
+                             .arg(oldConfigHeight(e)).arg(period > 0 ? qRound(1e9 / period) : 0);
+            }
+            qCInfo(lcNaomiHwc, "старый API HWC2: %d режимов (%s)", int(m_oldConfigs.size()),
+                   qPrintable(names.join(QStringLiteral(", "))));
+        }
+    }
+    if (!hasConfigSwitch())
+        qCWarning(lcNaomiHwc, "нет ни setActiveConfigWithConstraints, ни старого setActiveConfig — частота "
+                              "останется как есть");
 
     readActiveConfig();
     readRefreshConfigs();
@@ -187,10 +229,11 @@ void NaomiHwcIntegration::platformInit()
 void NaomiHwcIntegration::readRefreshConfigs()
 {
     // Сохраняем поведение redfin. Для sweet нужны реальные ID из HWC2; неизвестные
-    // режимы не включаем до измерения на конкретной сборке Ubuntu Touch.
+    // режимы не включаем до измерения на конкретной сборке Ubuntu Touch. ID Pixel — только на пути Pixel
+    // (constraints): на старом HWC2 это была бы чужая панель
     m_refreshConfigs = {{60, 0}, {90, 1}};
     const QByteArray device = qgetenv("NAOMI_DEVICE");
-    if (device == "sweet" || device == "sweetin")
+    if (device == "sweet" || device == "sweetin" || !m_setConfigSym)
         m_refreshConfigs.clear();
     for (const int hz : {60, 90, 120}) {
         const QByteArray value = qgetenv(qPrintable(QStringLiteral("NAOMI_HWC_CONFIG_%1").arg(hz)));
@@ -202,6 +245,18 @@ void NaomiHwcIntegration::readRefreshConfigs()
             m_refreshConfigs[hz] = id;
         else
             qCWarning(lcNaomiHwc, "неверный HWC config для %d Гц: %s", hz, value.constData());
+    }
+    // старый HWC2 знает свои режимы: id, которого нет среди них, — сразу прочь, а не отказ при нажатии плитки
+    for (auto it = m_refreshConfigs.begin(); !m_oldConfigs.empty() && it != m_refreshConfigs.end();) {
+        bool known = false;
+        for (const void *e : m_oldConfigs)
+            known = known || oldConfigId(e) == uint32_t(it->second);
+        if (known) {
+            ++it;
+            continue;
+        }
+        qCWarning(lcNaomiHwc, "режим %d Гц: id %d нет среди режимов composer — выключен", it->first, it->second);
+        it = m_refreshConfigs.erase(it);
     }
     if (m_refreshConfigs.empty()) {
         // Активный режим безопаснее, чем отправлять composer случайный ID.
@@ -235,20 +290,35 @@ void NaomiHwcIntegration::readActiveConfig()
 
 bool NaomiHwcIntegration::requestRefresh(int hz)
 {
-    if (!m_setConfigSym || m_refreshConfigs.count(hz) == 0 || m_refreshConfigs.at(hz) < 0)
+    if (!hasConfigSwitch() || m_refreshConfigs.count(hz) == 0 || m_refreshConfigs.at(hz) < 0)
         return false;
     m_requestHz = hz;
     return true;
 }
 
-// Поток отрисовки. Внутренний setActiveConfigWithConstraints (в C API libhybris его нет).
+// Поток отрисовки. Внутренний setActiveConfigWithConstraints (Pixel) или старый setActiveConfig (Halium 11, sweet) —
+// в C API libhybris смены режима нет.
 bool NaomiHwcIntegration::applyConfig(int hz)
 {
     void *hwcDisplay = *reinterpret_cast<void **>(m_display);  // hwc2_compat_display { HWC2::Display *self; }
-    VsyncConstraints constraints{0, false};
-    VsyncTimeline timeline{};
-    const int32_t err = reinterpret_cast<SetActiveConfigFn>(m_setConfigSym)(
-        hwcDisplay, m_refreshConfigs.at(hz), &constraints, &timeline);
+    const int id = m_refreshConfigs.at(hz);
+    int32_t err;
+    if (m_setConfigSym) {
+        VsyncConstraints constraints{0, false};
+        VsyncTimeline timeline{};
+        err = reinterpret_cast<SetActiveConfigFn>(m_setConfigSym)(hwcDisplay, id, &constraints, &timeline);
+    } else {
+        // старый HWC2: режим — объектом Config из getConfigs(), не номером
+        const void *config = nullptr;
+        for (const void *e : m_oldConfigs)
+            if (oldConfigId(e) == uint32_t(id))
+                config = e;
+        if (!config) {
+            qCWarning(lcNaomiHwc, "режим %d Гц: id %d нет среди режимов composer", hz, id);
+            return false;
+        }
+        err = reinterpret_cast<SetActiveConfigOldFn>(m_setActiveSym)(hwcDisplay, config);
+    }
     if (err != 0)
         qCWarning(lcNaomiHwc, "режим %d Гц: composer отказал (ошибка %d)", hz, err);
     return err == 0;
@@ -293,7 +363,7 @@ void NaomiHwcIntegration::driveRefresh()
     const double measuredMs = m_timer.recentMedianMs(kMeasureIntervals);
     if (measuredMs <= 0)
         return;  // метки ещё не накопились (fence приходят с задержкой)
-    // Интервалы длиннее 25 мс — не частота панели (её режимы — 90 и 60 Гц, 11,1 и 16,7 мс), а паузы в рисовании:
+    // Интервалы длиннее 25 мс — не частота панели (режимы панелей — 60, 90 и 120 Гц, 16,7, 11,1 и 8,3 мс), а паузы в рисовании:
     // экран ничем не занят или оболочка только стартует. По ним не судить — ждать сплошных кадров (любая анимация);
     // иначе после перезагрузки выходило «не включилась: 33 мс» при панели на 90 Гц
     if (measuredMs > 25)

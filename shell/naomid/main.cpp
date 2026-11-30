@@ -8,6 +8,7 @@
 #include "bluetooth.h"
 #include "cable.h"
 #include "cell.h"
+#include "vpn.h"
 #include "charge.h"
 #include "gpu.h"
 #include "net.h"
@@ -36,6 +37,7 @@ int main(int argc, char **argv)
     Charge charge;
     Wifi wifi;
     Cell cell;
+    Vpn vpn;
     Audio audio;
     Bluetooth bluetooth;
     Sensors sensors;
@@ -47,7 +49,7 @@ int main(int argc, char **argv)
     Android android;
     // сначала объекты, потом имя: клиент, увидевший имя, сразу находит всё
     for (BusObject *o :
-         std::initializer_list<BusObject *>{&battery, &charge, &wifi, &cell, &audio, &bluetooth, &sensors, &net, &cable, &gpu,
+         std::initializer_list<BusObject *>{&battery, &charge, &wifi, &cell, &vpn, &audio, &bluetooth, &sensors, &net, &cable, &gpu,
                                              &perf, &system, &android})
         if (!o->publish())
             return 1;

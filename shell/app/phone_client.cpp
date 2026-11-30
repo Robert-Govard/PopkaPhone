@@ -148,6 +148,9 @@ PhoneClient::PhoneClient()
                                     {"networks", QVariantList()}}, {"Failed"}, this))
     , m_cable(new BusMirror("Cable", {{"dock", false}, {"enabled", true}, {"active", false}}, {}, this))
     , m_cell(new BusMirror("Cell", {{"state", "off"}, {"strength", 0}, {"operator", QString()}}, {}, this))
+    , m_vpn(new BusMirror("Vpn", {{"state", "off"}, {"error", QString()}, {"enabled", false}, {"server", QString()},
+                                  {"servers", QVariantList()}, {"groups", QVariantList()}, {"ruDirect", true},
+                                  {"rx", 0LL}, {"tx", 0LL}}, {}, this))
     , m_audio(new BusMirror("Audio", {{"volume", 0}, {"muted", false}, {"output", "other"}, {"outputName", QString()},
                                       {"headphones", QString()}, {"deskVolume", -1}, {"softVolume", false}},
                             {}, this))

@@ -16,6 +16,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QBuffer>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QTimer>
 #include <QCryptographicHash>
 #include <QImage>
 #include <QJsonObject>
@@ -312,6 +316,8 @@ struct StreamService::Shared {
     std::string mouse, screen, pad;   // настройки стола — JSON сообщений Mouse, Screen и Pad ("" — стол их ещё не дал)
     uint8_t cursor = stream::CursorArrow;   // форма курсора стола под мышью (Cursor) — с настройками, после Join
     bool cursorDirty = false;               // сменилась — зрителю одна она, по всем путям
+    std::string clipboard;                  // буфер оболочки сменился — окну Mac (Clipboard), UTF-8
+    bool clipboardDirty = false;
     int idleTest = -1;                      // «Тест» без дока — зрителю IdleTest, по всем путям: 255 — как в
                                             // настройках, 0…100 — приглушить до этой доли («луна»); −1 — нет
     int brightnessStep = 0;                 // клавиши яркости — зрителю Brightness, по всем путям (шаги копятся)
@@ -945,6 +951,11 @@ void StreamService::Worker::run()
             const int layoutWant = m_s->layoutWant, brightnessStep = m_s->brightnessStep;
             m_s->brightnessStep = 0;
             m_s->cursorDirty = false;
+            const bool clipboardDirty = m_s->clipboardDirty;
+            std::string clipboard;
+            if (clipboardDirty)
+                clipboard.swap(m_s->clipboard);
+            m_s->clipboardDirty = false;
             m_s->idleTest = -1;
             m_s->layoutWant = -1;
             lock.unlock();
@@ -964,6 +975,20 @@ void StreamService::Worker::run()
                 sendSettings(-1);
             else if (cursorDirty)
                 sendAll(message(stream::Cursor, &cursor, 1));
+            if (clipboardDirty) {   // буфер — только окну Mac, по его основному пути; содержимое в журнал не пишем
+                std::vector<uint8_t> body(1 + clipboard.size(), 0);
+                memcpy(body.data() + 1, clipboard.data(), clipboard.size());
+                int sent = 0;
+                for (const Viewer &o : m_viewers) {
+                    const long k = o.live && o.name == "mac" ? indexOf(o.activeFd) : -1;
+                    if (k < 0)
+                        continue;
+                    send(message(stream::Clipboard, body.data(), body.size()), int(k));
+                    ++sent;
+                }
+                if (sent)
+                    qCInfo(lcStream, "буфер → Mac: %zu байт", clipboard.size());
+            }
         }
         if (!m_session)
             continue;
@@ -2797,6 +2822,14 @@ void StreamService::Worker::handle(size_t i, uint8_t type, const uint8_t *p, siz
             post([svc = m_service, action] { emit svc->padAction(action); });
         }
         break;
+    case stream::Clipboard:   // буфер зрителя (⌘V окна Mac): в буфер оболочки, флаг — и вставить
+        m_s->lastInputUs = nowUs();
+        if (n >= 1 && n - 1 <= stream::kClipboardMax) {
+            const bool paste = p[0] & stream::ClipboardPaste;
+            const QString text = QString::fromUtf8(reinterpret_cast<const char *>(p + 1), qsizetype(n - 1));
+            post([svc = m_service, text, paste] { svc->onClipboard(text, paste); });
+        }
+        break;
     case stream::Layout:   // раскладка клавиатуры зрителя: при подключении и когда сменилась
         if (n >= 1) {
             const QString layout = p[0] ? QStringLiteral("RU") : QStringLiteral("EN");
@@ -2901,6 +2934,8 @@ StreamService::StreamService(QObject *parent)
     connect(m_input, &StreamInput::volumeKey, this, &StreamService::volumeKey);
     connect(m_input, &StreamInput::screenshotKey, this, &StreamService::screenshotKey);
     connect(m_input, &StreamInput::pointerSent, this, &StreamService::checkCursor);
+    // буфер оболочки (и программ стола: композитор кладёт их выбор в него) сменился — окну Mac (checkClipboard)
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &StreamService::checkClipboard);
     new DeskTestInput(m_input, this);   // проверочная мышь стола и «Экраны» по SSH (desk_test_input.h)
     // клавиши плеера — играющему (MPRIS); клавиша блокировки — выключатель трансляции, как «закрыть сессию» в меню
     // стола и плитка в шторке телефона: стол смотрят — выключить, выключена — включить (зритель вернётся сам); зритель
@@ -3090,6 +3125,48 @@ void StreamService::checkIdleExit()
     qCInfo(lcStream, "без дела %d с — ни мыши, ни клавиш, ни звука: стол уходит", exitS);
     m_idleFrom = 0;
     setEnabled(false);
+}
+
+// Буфер обмена с окном Mac (docs/STREAM.md, «Буфер обмена»). Пришёл с Mac (⌘V): в буфер оболочки — композитор сам
+// предложит его программам стола; paste — потом та же клавиша, что окно Mac слало раньше само (Ctrl+V с текстом):
+// поля оболочки вставляют текст целиком, «Терминал» и Android — как прежде, программы стола (браузер) вставляют по
+// Ctrl+V из буфера — уже нового. Клавиша — через 50 мс: программа получает буфер по Wayland, а клавишу по D-Bus, и
+// без паузы вставила бы прежний. Содержимое в журнал не пишем
+void StreamService::onClipboard(const QString &text, bool paste)
+{
+    m_clipboardFromViewer = text;
+    QGuiApplication::clipboard()->setText(text);
+    qCInfo(lcStream, "буфер ← Mac: %lld байт%s", qlonglong(text.toUtf8().size()), paste ? ", вставить" : "");
+    if (!paste || text.isEmpty())
+        return;
+    QTimer::singleShot(50, this, [this, text] {
+        m_input->key(true, Qt::Key_V, Qt::ControlModifier, text);
+        m_input->key(false, Qt::Key_V, Qt::ControlModifier, text);
+    });
+}
+
+// Буфер оболочки сменился: текст — окну Mac (рабочий поток шлёт только живому зрителю «mac»). То, что прислал сам
+// Mac, назад не шлём; не текст (картинка) и больше kClipboardMax — тоже
+void StreamService::checkClipboard()
+{
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime || !mime->hasText())
+        return;
+    const QString text = mime->text();
+    if (text.isEmpty() || text == m_clipboardFromViewer)
+        return;
+    m_clipboardFromViewer.clear();
+    const QByteArray utf8 = text.toUtf8();
+    if (size_t(utf8.size()) > stream::kClipboardMax) {
+        qCInfo(lcStream, "буфер: %lld байт — больше предела, окну Mac не идёт", qlonglong(utf8.size()));
+        return;
+    }
+    {
+        std::lock_guard lock(m_shared->m);
+        m_shared->clipboard.assign(utf8.constData(), size_t(utf8.size()));
+        m_shared->clipboardDirty = true;
+    }
+    m_shared->wake();
 }
 
 // Форма курсора стола (docs/DESKTOP.md, «Курсор»): её ставит Qt окну стола — края окон (MouseArea.cursorShape),

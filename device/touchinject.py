@@ -12,8 +12,9 @@
   sudo python3 touchinject.py key КОД                    нажать клавишу (116 — питание, 114/115 —
                                                          громкость) с виртуальной клавиатуры
 
-Координаты — пиксели панели (1080 × 2340), как у настоящего sec_touchscreen. Устройство
-«naomi-virtual-touch» живёт, пока идёт жест; libinput оболочки подхватывает его сам (udev).
+Координаты — пиксели панели (1080 × 2340), как у настоящего sec_touchscreen; другой сенсор — `--size 1080x2400`
+(Redmi sweet, goodix_ts). Устройство «naomi-virtual-touch» (`--name` — другое имя: например, без калибровки из
+правила udev 90-naomi-touch.rules) живёт, пока идёт жест; libinput оболочки подхватывает его сам (udev).
 Для режима разработчика: проверка ввода без человека.
 """
 import argparse
@@ -34,7 +35,7 @@ import fcntl  # noqa: E402
 
 
 class Finger:
-    def __init__(self):
+    def __init__(self, name=b"naomi-virtual-touch"):
         self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         for ev in (EV_SYN, EV_KEY, EV_ABS):
             fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
@@ -44,7 +45,6 @@ class Finger:
                          (ABS_MT_POSITION_Y, H - 1), (ABS_MT_TRACKING_ID, 65535)):
             fcntl.ioctl(self.fd, UI_SET_ABSBIT, code)
             fcntl.ioctl(self.fd, UI_ABS_SETUP, struct.pack("HH6i", code, 0, 0, 0, mx, 0, 0, 0))
-        name = b"naomi-virtual-touch"
         fcntl.ioctl(self.fd, UI_DEV_SETUP, struct.pack("4H80sI", 0x06, 0x1D6B, 0x0104, 1, name, 0))
         fcntl.ioctl(self.fd, UI_DEV_CREATE)
         time.sleep(1.0)  # udev и libinput оболочки должны увидеть устройство
@@ -121,12 +121,16 @@ def main():
     ap.add_argument("--double", action="store_true")
     ap.add_argument("--gap", type=float, default=0.12)   # tap: пауза между касаниями, с
     ap.add_argument("--file", help="для replay: JSON от touchrec.py --frames")
+    ap.add_argument("--size", default="1080x2340", help="диапазон осей сенсора, ШxВ (sweet — 1080x2400)")
+    ap.add_argument("--name", default="naomi-virtual-touch", help="имя устройства uinput")
     a = ap.parse_args()
+    global W, H
+    W, H = (int(v) for v in a.size.lower().split("x"))
     if a.gesture == "key":
         press_key(int(a.args[0]))
         print(f"клавиша {int(a.args[0])} нажата", file=sys.stderr)
         return
-    f = Finger()
+    f = Finger(a.name.encode()[:79])
     try:
         if a.gesture == "circle":
             sec = a.args[0] if a.args else 3

@@ -65,6 +65,26 @@ fi
     echo 'Missing init.qcom.usb.rc override; the phone would reset on boot.' >&2
     exit 1
 }
+
+# The upstream audio policy has a route to "usb_surround_sound", a mixPort it
+# never declares. Android skips such a route, but pulseaudio-modules-droid-30
+# dereferences the missing port in pa_droid_profile_set_default_new and
+# PulseAudio crashes on every start, leaving the phone without sound.
+APC=$SYS/opt/halium-overlay/vendor/etc/audio_policy_configuration.xml
+[ -f "$APC" ] || { echo "Missing $APC" >&2; exit 1; }
+perl -0pi -e 's/[ \t]*<route\b[^>]*\bsink="usb_surround_sound"[^>]*\/>\n?//g' "$APC"
+if grep -q 'usb_surround_sound' "$APC"; then
+    echo 'Could not drop the usb_surround_sound route; PulseAudio would crash.' >&2
+    exit 1
+fi
+# The same file leaves the built-in microphones out of "primary input", the
+# only input PulseAudio records from, so recording got silence. The stock
+# vendor policy lists them there; put them back.
+perl -0pi -e 's/(<route\b[^>]*\bsink="primary input"[^>]*\bsources=")(?!Built-In Mic)/${1}Built-In Mic,Built-In Back Mic,/g' "$APC"
+if ! perl -0ne 'exit(/<route\b[^>]*\bsink="primary input"[^>]*\bsources="Built-In Mic,/ ? 0 : 1)' "$APC"; then
+    echo 'Could not add the built-in microphones to primary input.' >&2
+    exit 1
+fi
 printf 'sweet source: %s\nadaptation tools: %s\nrelease: 24.04-2.x\n' \
     "$UPSTREAM_SHA" "$TOOLS_SHA" > "$STAGE/SOURCES.txt"
 echo "Prepared: $STAGE"

@@ -24,6 +24,8 @@ public:
 public slots:
     Q_SCRIPTABLE void Pointer(int buttons, double x, double y);
     Q_SCRIPTABLE void Key(bool down, int qtKey, int modifiers, const QString &text);
+    // буфер — как с окна Mac (Clipboard): в буфер оболочки, paste — и вставить (docs/STREAM.md, «Буфер обмена»)
+    Q_SCRIPTABLE void Clipboard(const QString &text, bool paste);
     Q_SCRIPTABLE QString Screens();
     Q_SCRIPTABLE void ScreenPosition(const QString &id, int position);
     Q_SCRIPTABLE void Desk(bool on);

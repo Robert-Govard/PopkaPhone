@@ -57,6 +57,9 @@
   tools/naomi claude [install|status]  Claude Desktop для Linux на столе (docs/CLAUDE.md; device/claude.sh):
                                  новейший пакет arm64 из репозитория Anthropic (≈ 185 МБ, подпись и SHA-256
                                  сверяются) → ~/naomi/opt/claude-desktop; status — что стоит и что новейшее
+  tools/naomi vpn [install|status|import]  VPN на Xray (docs/VPN.md; device/vpn.sh): install — новейший Xray-core
+                                 arm64 с GitHub (SHA2-256 из .dgst) → ~/naomi/opt/xray; import — ссылки или подписка
+                                 из буфера Mac (pbpaste) → naomid, по стандартному вводу SSH (ссылка — секрет)
   tools/naomi dict               словари клавиатуры (docs/KEYBOARD.md): частоты слов (нет в downloads/dict —
                                  скачивает с GitHub, ≈ 30 МБ, сверяет SHA-256) → дерево слов → телефон
                                  (~/.local/share/naomi/dict)
@@ -602,6 +605,25 @@ def cmd_claude(args):
     push(os.path.join(ROOT, "device", "naomi-claude"), f"{PHONE}/bin/naomi-claude")
     push(os.path.join(ROOT, "device", "naomi-xdg-open"), f"{PHONE}/bin/naomi-xdg-open")
     ssh_run(f"sh {PHONE}/bin/claude.sh {action}", check=False)
+
+
+def cmd_vpn(args):
+    """VPN на Xray (device/vpn.sh): поставить Xray, что стоит, импорт ссылок из буфера Mac. Ссылка — секрет: в naomid
+    она идёт стандартным вводом SSH, не аргументом; печатается только число добавленных."""
+    if not ssh_ok():
+        die("нужен SSH (tools/naomi access)")
+    action = args[0] if args else "status"
+    if action not in ("install", "status", "import"):
+        die("tools/naomi vpn [install|status|import]")
+    ssh_run(f"mkdir -p {PHONE}/bin")
+    push(os.path.join(ROOT, "device", "vpn.sh"), f"{PHONE}/bin/vpn.sh")
+    if action != "import":
+        ssh_run(f"sh {PHONE}/bin/vpn.sh {action}", check=False)
+        return
+    text = subprocess.run(["pbpaste"], capture_output=True, check=True).stdout
+    if not text.strip():
+        die("буфер Mac пуст: скопируйте ссылку или подписку")
+    subprocess.run(ssh_argv(f"sh {PHONE}/bin/vpn.sh import"), input=text, check=False)
 
 
 def cmd_blackbox(args):
@@ -1230,6 +1252,8 @@ def main():
         cmd_wine(args)
     elif cmd == "claude":
         cmd_claude(args)
+    elif cmd == "vpn":
+        cmd_vpn(args)
     elif cmd == "fonts":
         cmd_fonts()
     elif cmd == "desktop-wallpaper":

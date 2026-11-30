@@ -49,10 +49,17 @@ AppLauncher::AppLauncher(const QString &waylandSocket, double density)
         for (const QByteArray &line : own.readAll().split('\n'))
             if (line.startsWith("0::/"))
                 group = "/sys/fs/cgroup" + line.mid(3).trimmed() + "/desk";
+    // Ядро без cgroup.freeze (до 5.2: Redmi sweet) — морозит старый морозильник v1, группу desk подключает shell-prepare
+    const QByteArray freezer = "/dev/freezer/desk";
+    const bool v1 = access((freezer + "/cgroup.procs").constData(), W_OK) == 0
+                    && writeFile(freezer + "/freezer.state", "THAWED");
     if (!group.isEmpty() && (mkdir(group.constData(), 0755) == 0 || errno == EEXIST)
-        && writeFile(group + "/cgroup.freeze", "0")) {
+        && (writeFile(group + "/cgroup.freeze", "0") || v1)) {
         m_deskGroup = group;
-        qCInfo(lcApps, "программы стола — в %s (заморозка ядром)", group.constData());
+        if (access((group + "/cgroup.freeze").constData(), F_OK) != 0)
+            m_freezerGroup = freezer;
+        qCInfo(lcApps, "программы стола — в %s (заморозка ядром%s)", group.constData(),
+               m_freezerGroup.isEmpty() ? "" : ": морозильник v1 /dev/freezer/desk");
         // программы стола, которых не морозят (Claude), — рядом, в apps; и там и там у каждой — своя подгруппа
         const QByteArray apps = group.left(group.size() - 5) + "/apps";
         if (mkdir(apps.constData(), 0755) == 0 || errno == EEXIST)
@@ -109,7 +116,9 @@ void AppLauncher::freezeDesk(bool on)
 {
     if (m_deskGroup.isEmpty() || on == m_deskFrozen)
         return;
-    if (!writeFile(m_deskGroup + "/cgroup.freeze", on ? "1" : "0")) {
+    const bool ok = m_freezerGroup.isEmpty() ? writeFile(m_deskGroup + "/cgroup.freeze", on ? "1" : "0")
+                                             : writeFile(m_freezerGroup + "/freezer.state", on ? "FROZEN" : "THAWED");
+    if (!ok) {
         qCWarning(lcApps, "программы стола: %s не вышло (%s)", on ? "заморозить" : "оттаять", strerror(errno));
         return;
     }
@@ -267,10 +276,13 @@ qint64 AppLauncher::run(const QString &app, const QString &program, double scale
     //   все процессы Chromium и вставал с оболочкой вровень (рентген 19 ноября 2026, docs/XRAY.md);
     // — программа стола — в свою подгруппу (и в группу подъёма schedtune) ещё до exec, со всеми будущими процессами
     //   Chromium. «0» — сам процесс, который пишет
+    // — та, что морозится со столом, на ядре без cgroup.freeze — ещё и в морозильник v1 (там иерархия своя)
+    const bool frozenWithDesk = !group.isEmpty() && group.startsWith(m_deskGroup) && !m_freezerGroup.isEmpty();
     proc->setChildProcessModifier([procs = group.isEmpty() ? QByteArray() : group + "/cgroup.procs",
-                                   boost = desk && !m_boostGroup.isEmpty() ? m_boostGroup + "/cgroup.procs" : QByteArray()] {
+                                   boost = desk && !m_boostGroup.isEmpty() ? m_boostGroup + "/cgroup.procs" : QByteArray(),
+                                   cold = frozenWithDesk ? m_freezerGroup + "/cgroup.procs" : QByteArray()] {
         ::setpriority(PRIO_PROCESS, 0, 0);
-        for (const QByteArray &path : {procs, boost}) {
+        for (const QByteArray &path : {procs, boost, cold}) {
             if (path.isEmpty())
                 continue;
             const int fd = ::open(path.constData(), O_WRONLY | O_CLOEXEC);

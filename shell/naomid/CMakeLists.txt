@@ -6,6 +6,7 @@ add_executable(naomid main.cpp
     charge.cpp charge.h
     wifi.cpp wifi.h
     cell.cpp cell.h
+    vpn.cpp vpn.h vpn_links.cpp vpn_links.h vpn_config.cpp vpn_config.h
     audio.cpp audio.h
     bluetooth.cpp bluetooth.h
     sensors.cpp sensors.h
@@ -18,4 +19,4 @@ add_executable(naomid main.cpp
     ${CMAKE_SOURCE_DIR}/app/dbus_plain.cpp ${CMAKE_SOURCE_DIR}/app/dbus_plain.h
     ${CMAKE_SOURCE_DIR}/app/unix_signals.cpp ${CMAKE_SOURCE_DIR}/app/unix_signals.h)
 target_include_directories(naomid PRIVATE ${CMAKE_SOURCE_DIR}/app)
-target_link_libraries(naomid PRIVATE Qt6::Core Qt6::DBus)
+target_link_libraries(naomid PRIVATE Qt6::Core Qt6::DBus Qt6::Network)

@@ -507,6 +507,10 @@ sensorfwd пишет в журнал пачки «Failed to write data to socket
 у `/run/sensord.sock` при этом один — `naomid`, и замеры до неё доходят. Куда sensorfwd не может писать —
 не выяснено.
 
+### VPN (`org.naomi.Phone.Vpn`)
+
+Xray со входом TUN, подписки и ссылки VLESS, DNS в туннель — [VPN.md](VPN.md).
+
 ## В оболочке
 
 `naomiPhone` (`shell/app/phone_client.*`): каждый объект службы — зеркало в QML с теми же свойствами

@@ -18,6 +18,7 @@ Column {
     signal wifiRequested()
     signal bluetoothRequested()
     signal screensRequested()
+    signal vpnRequested()   // страница VPN (docs/VPN.md)
     readonly property var btConnected: naomiPhone.bluetooth.devices.find(d => d.connected)
     spacing: 10
 
@@ -66,6 +67,15 @@ Column {
                      ? naomiPhone.cell.operator || "в сети" : Theme.cellLabel(naomiPhone.cell.state)
             on: naomiPhone.cell.enabled
             onClicked: naomiPhone.cell.call("SetEnabled", [!naomiPhone.cell.enabled])
+        }
+        NToggle {   // VPN (docs/VPN.md): касание — вкл/выкл; серверов нет или долгое нажатие — страница VPN
+            width: (parent.width - 8) / 2
+            label: "vpn"
+            value: Theme.vpnLabel(naomiPhone.vpn)
+            on: naomiPhone.vpn.enabled
+            onClicked: naomiPhone.vpn.servers.length === 0 ? root.vpnRequested()
+                                                           : naomiPhone.vpn.call("SetEnabled", [!naomiPhone.vpn.enabled])
+            onHeld: root.vpnRequested()
         }
         NToggle {
             width: (parent.width - 8) / 2

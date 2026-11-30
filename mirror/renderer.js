@@ -32,7 +32,18 @@ const CABLE = '10.77.0.1';
 const PORT = 8478;
 const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
-  REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41 };
+  REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41,
+  CLIPBOARD: 47 };
+// буфер обмена (Clipboard): флаг «сразу вставить»; больше предела телефон считает порчей и рвёт путь
+const CLIPBOARD_PASTE = 1, CLIPBOARD_MAX = 1000000;
+let clipboardFromPhone = null;   // последний текст, присланный телефоном (он уже в буфере телефона)
+// ⌘V: что слать телефону. Буфер Mac пуст или в нём то, что прислал сам телефон, — его буфер не хуже, а может, и полнее
+// (картинка, файлы «Файлов», текст больше предела — Mac их не получил): прежняя клавиша Ctrl+V, телефон вставит своё
+// (на экране телефона при пустом буфере — ничего, как раньше). Иначе — буфер Mac (Clipboard с флагом «вставить»)
+function pasteAction(text, fromPhone, desk) {
+  if (text && text !== fromPhone) return 'clipboard';
+  return desk || text ? 'key' : 'none';
+}
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
 const CURSOR_CSS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move',
   'grabbing', 'progress', 'not-allowed', 'crosshair', 'none'];
@@ -468,6 +479,11 @@ function handle(me, type, body) {
   } else if (type === T.ROUTE) {
     me.route = body[0];
     if (me === active) showVia();
+  } else if (type === T.CLIPBOARD) {   // буфер телефона сменился — в буфер Mac (содержимое не пишем никуда)
+    if (body.length >= 1) {
+      clipboardFromPhone = body.subarray(1).toString('utf8');
+      ipcRenderer.invoke('clipboard-write', clipboardFromPhone);
+    }
   } else if (type === T.CURSOR) {
     canvas.style.cursor = desktop() ? CURSOR_CSS[body[0]] || 'default' : 'default';
   } else if (type === T.CURSORAT) {   // мышь стола ведёт другой экран (приставка): стрелка там, где она
@@ -888,11 +904,19 @@ function onKey(e, down) {
     else if (e.code === 'ArrowDown' && !desktop()) nav(NAV.SHADE);
     else if (e.code === 'KeyI') document.body.classList.toggle('hud');
     else if (e.code === 'KeyV') {
-      // телефону — текст буфера Mac; столу — Ctrl+V с этим текстом: поле его напечатает, «Файлы» вставят файлы.
-      // Буфер — у главного процесса (в странице Electron модуля clipboard нет)
+      // буфер Mac — в буфер телефона и сразу вставить (Clipboard с флагом): телефон кладёт текст в свой буфер и жмёт
+      // Ctrl+V — поле вставит текст целиком, браузер стола — из буфера. Только по ⌘V: остальное, что копируют на Mac
+      // (пароли), на телефон не уходит. Буфер — у главного процесса (в странице Electron модуля clipboard нет)
       ipcRenderer.invoke('clipboard-text').then((text) => {
-        if (desktop()) { key(true, KEY_V, CTRL, text); key(false, KEY_V, CTRL, text); }
-        else if (text) { key(true, 0, 0, text); key(false, 0, 0, text); }
+        const act = pasteAction(text, clipboardFromPhone, desktop());
+        if (act === 'key') { key(true, KEY_V, CTRL, ''); key(false, KEY_V, CTRL, ''); }
+        if (act !== 'clipboard') return;
+        const t = Buffer.from(text, 'utf8');
+        if (t.length > CLIPBOARD_MAX) {
+          console.warn(`буфер Mac ${t.length} байт — больше ${CLIPBOARD_MAX}, на телефон не идёт`);
+          return;
+        }
+        send(T.CLIPBOARD, Buffer.concat([Buffer.from([CLIPBOARD_PASTE]), t]));
       });
     } else if (desktop() && DESK_CMD[e.code]) {
       // сочетания Finder — клавишами «Файлов» НаомиОС: ⌘⌫ в корзину, ⌘↑ наверх, ⌘↓ открыть, ⌘[ ⌘] назад/вперёд,

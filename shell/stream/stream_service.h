@@ -136,6 +136,8 @@ public:
     Q_INVOKABLE void wakeScreen(const QString &id) { onWake(id); }
     QString wallpaper() const { return m_wallpaper; }
     void setWallpaper(const QString &file);
+    // буфер зрителя (⌘V окна Mac, Clipboard; и проверка — DeskTest.Clipboard): в буфер оболочки, paste — и вставить
+    void onClipboard(const QString &text, bool paste);
     // звук стола (монитор выхода «Монитор») за последние 85 мс — эквалайзеру окна звука; live — его снимают сейчас
     // (зритель играет звук стола), сигнал — changed
     std::shared_ptr<const SoundHistory> deskSound() const { return m_deskSound; }
@@ -189,6 +191,8 @@ private:
     void onMonitor(const QVariantMap &monitor);
     void onLayout(const QString &layout);   // "" — зритель ушёл
     void onPadTouch(const QVariantMap &touch);
+    // буфер оболочки сменился — окну Mac (не эхо того, что оно само прислало; docs/STREAM.md, «Буфер обмена»)
+    void checkClipboard();
     void checkCursor();   // форма курсора стола сменилась — зрителю (Cursor)
     void checkIdleExit(); // стол без дела дольше, чем в настройках «Без дока», — уходит
     void onReveal();              // зритель показал первый кадр (одни обои): стол — вернуть
@@ -228,6 +232,7 @@ private:
     QString m_wallpaper;
     bool m_connected = false;
     QString m_viewer;
+    QString m_clipboardFromViewer;   // последний текст, присланный зрителем: его смену буфера назад не шлём
     QString m_route;
     double m_fps = 0, m_mbps = 0, m_encodeMs = 0;
     uint64_t m_tickValue = 0;   // такт зрителя, по которому сейчас рисуется стол (capture — в Echo)

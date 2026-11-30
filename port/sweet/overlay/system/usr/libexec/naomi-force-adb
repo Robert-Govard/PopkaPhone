@@ -1,0 +1,22 @@
+#!/bin/sh
+# НаомиФон: force-adb (usb-moded-ubports-config) с повтором.
+# При загрузке без Lomiri usb-rescue-mode-off срабатывает сразу, и force-adb зовёт set_mode, пока usb-moded ещё
+# занят выходом из режима спасения: «Mode '…' requested while busy». set_config проходит, set_mode — нет, а ошибку
+# скрипт не видит (gdbus | sed). Режим остаётся developer_mode, adbd не запущен — до следующей загрузки.
+# Повторяем, пока режим не совпадёт с конфигом (до 30 с). Без кабеля режим — undefined: включится при подключении.
+usb_moded() {
+    gdbus call --system --dest com.meego.usb_moded --object-path /com/meego/usb_moded \
+        --method "com.meego.usb_moded.$1" 2>/dev/null | sed -e "s/^('//" -e "s/',)$//"
+}
+for i in $(seq 1 30); do
+    /usr/libexec/force-adb || true
+    want=$(usb_moded get_config)
+    have=$(usb_moded mode_request)
+    if [ -n "$have" ] && { [ "$have" = "$want" ] || [ "$have" = undefined ]; }; then
+        [ "$i" = 1 ] || echo "режим USB $have — с $i-й попытки"
+        exit 0
+    fi
+    sleep 1
+done
+echo "режим USB не включился: конфиг $want, режим $have" >&2
+exit 1

@@ -42,6 +42,15 @@ QtObject {
              : wifi.state === "connecting" ? "подключаюсь" : "нет сети"
     }
 
+    // VPN одним словом (naomiPhone.vpn, docs/VPN.md): включён — имя сервера
+    function vpnLabel(vpn) {
+        if (!vpn.enabled)
+            return "выкл"
+        const s = vpn.servers.find(x => x.id === vpn.server)
+        return ({ on: s ? s.name : "вкл", connecting: "подключаюсь", missing: "нет xray", error: "ошибка" })[vpn.state]
+               ?? "выкл"
+    }
+
     // куда идёт звук (naomiPhone.audio.output) — словом
     function outputLabel(output) {
         return ({ speaker: "динамик", earpiece: "разговорный", headphones: "наушники", bluetooth: "bluetooth",

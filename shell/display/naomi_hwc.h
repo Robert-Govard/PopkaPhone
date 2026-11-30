@@ -14,6 +14,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <vector>
 
 class QTimer;
 class QWindow;
@@ -83,6 +84,11 @@ private:
     ANativeWindow *m_window = nullptr;
     ANativeWindowBuffer *m_shown = nullptr;   // буфер прошлого кадра: свободен, когда панель покажет следующий
     void *m_setConfigSym = nullptr;   // HWC2::impl::Display::setActiveConfigWithConstraints
+    // Старый HWC2 (Halium 11, sweet): HWC2::Display::setActiveConfig(const shared_ptr<const Config> &) и режимы
+    // из getConfigs() — адреса элементов-shared_ptr его вектора; вектор не освобождается, живёт с процессом
+    void *m_setActiveSym = nullptr;
+    std::vector<void *> m_oldConfigs;
+    bool hasConfigSwitch() const { return m_setConfigSym || (m_setActiveSym && !m_oldConfigs.empty()); }
     QSize m_size;                     // кадр Qt (NAOMI_RENDER — меньше панели)
     QSize m_panel;                    // панель
     bool m_scaled = false;            // кадр меньше панели: слой DEVICE, растягивает дисплей (MDP)

@@ -51,8 +51,9 @@ public:
     // активно, пока у него этот фокус) — поле теряет фокус, курсор не мигает, ничего не рисуется.
     // Вернуть фокус — ShellSurfaceItem.takeFocus() в QML.
     Q_INVOKABLE void releaseFocus();
-    // Заморозить или оттаять программы стола ядром (cgroup.freeze). Нет своей подгруппы (служба без Delegate=yes,
-    // оболочка не службой) — ничего (в журнал — один раз, при запуске).
+    // Заморозить или оттаять программы стола ядром (cgroup.freeze; ядро без него — морозильник v1 /dev/freezer/desk,
+    // его подключает shell-prepare). Нет своей подгруппы (служба без Delegate=yes, оболочка не службой) или нечем
+    // морозить — ничего (в журнал — один раз, при запуске).
     void freezeDesk(bool on);
     // Подъём программ стола на большие ядра (schedtune.boost группы /dev/stune/desk — её подключает shell-prepare):
     // стол смотрят (приставка, окно Mac) — да, нет — нет. Группы нет — ничего.
@@ -83,6 +84,8 @@ private:
     QHash<qint64, QProcess *> m_running;
     QHash<qint64, QString> m_desk;   // pid программ стола → имя
     QByteArray m_deskGroup;   // каталог подгруппы программ стола в /sys/fs/cgroup; пусто — заморозки нет
+    // морозильник v1 программ стола (/dev/freezer/desk), когда в cgroup v2 нет cgroup.freeze; пусто — морозит v2
+    QByteArray m_freezerGroup;
     QByteArray m_appsGroup;   // подгруппа программ стола, которых не морозят (apps); пусто — нет
     QHash<qint64, QByteArray> m_groups;   // pid запущенной программы стола → её своя подгруппа
     int m_groupSeq = 0;

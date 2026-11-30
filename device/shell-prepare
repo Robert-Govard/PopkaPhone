@@ -28,6 +28,21 @@ set -u
 # The Redmi port has not yet verified Pixel's touch controller, fingerprint IRQ,
 # disk scheduler, memory thresholds, or Android services. Set only the measured
 # backlight permission until those interfaces are checked on Ubuntu Touch.
+# Морозильник v1 для программ стола — только где в cgroup v2 нет cgroup.freeze (ядро до 5.2 без переноса: Redmi
+# sweet, 4.14; docs/REDMI-NOTE-10-PRO.md, «Заморозка программ стола»). Ручки группы desk — оболочке; осталась
+# замороженной с прошлого запуска — оттаять
+desk_freezer() {
+    FREEZER=/dev/freezer
+    if [ ! -e /sys/fs/cgroup/system.slice/cgroup.freeze ] && grep -q '^freezer' /proc/cgroups; then
+        mkdir -p "$FREEZER"
+        mountpoint -q "$FREEZER" || mount -t cgroup -o freezer freezer "$FREEZER"
+        if mkdir -p "$FREEZER/desk" 2>/dev/null; then
+            echo THAWED > "$FREEZER/desk/freezer.state"
+            chown phablet:phablet "$FREEZER/desk/cgroup.procs" "$FREEZER/desk/tasks" "$FREEZER/desk/freezer.state"
+        fi
+    fi
+}
+
 DEVICE=${NAOMI_DEVICE:-$(getprop ro.product.device 2>/dev/null || true)}
 case "$DEVICE" in
     sweet|sweetin)
@@ -40,6 +55,7 @@ case "$DEVICE" in
         BL=${NAOMI_BACKLIGHT:-/sys/class/backlight/panel0-backlight/brightness}
         [ -e "$BL" ] || { echo "backlight missing: $BL" >&2; exit 1; }
         chgrp video "$BL" && chmod 664 "$BL" || exit 1
+        desk_freezer
         exit 0
         ;;
 esac
@@ -75,4 +91,6 @@ if grep -q '^schedtune' /proc/cgroups; then
         chown phablet:phablet "$STUNE/desk/cgroup.procs" "$STUNE/desk/tasks" "$STUNE/desk/schedtune.boost"
     fi
 fi
+
+desk_freezer
 exit 0

@@ -97,6 +97,9 @@ BusName=org.naomi.Phone
 RuntimeDirectory=naomid
 RuntimeDirectoryMode=0700
 ExecStartPre=-+/usr/bin/install -m 600 /home/phablet/.config/pulse/cookie /run/naomid/pulse-cookie
+# VPN (docs/VPN.md): ссылки и ключи — в ~/.config/naomi/vpn (700, phablet); дом службе — только читать, кроме него
+ExecStartPre=-+/usr/bin/install -d -m 700 -o phablet -g phablet /home/phablet/.config/naomi/vpn
+ReadWritePaths=-/home/phablet/.config/naomi/vpn
 ExecStart=/usr/local/lib/naomi/naomid
 Restart=on-failure
 RestartSec=1
@@ -121,8 +124,11 @@ EOF
     # последний ряд сенсора (y 2339) — внутрь окна оболочки: Qt переводит его в точку 850,55 при окне в 851 точку и
     # округляет до 851 — касание «ниже окна» выбрасывается целиком, и смах «домой» от самого края не срабатывал
     # (docs/SHELL.md, «Жест от самого края»). Сжатие по высоте на 0,05 % — внизу меньше точки панели.
+    # Redmi sweet (goodix_ts, 0…2399): не доходят два последних ряда, 2398 и 2399 — сжатие на 0,1 %, 2399 → 2396,6
+    # (docs/REDMI-NOTE-10-PRO.md, «Касания у нижнего края»). Виртуальный палец — то же имя с naomi-virtual-.
     printf '%s\n' '# НаомиФон: последний ряд сенсора — внутрь окна оболочки (docs/SHELL.md, «Жест от самого края»)' \
         'ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="sec_touchscreen|naomi-virtual-touch", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 0.9995 0"' \
+        'ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="goodix_ts|naomi-virtual-goodix", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 0.999 0"' \
         > "$TOUCH_RULE"
     udevadm control --reload
     udevadm trigger --action=change --subsystem-match=input
@@ -173,6 +179,8 @@ LimitMEMLOCK=infinity
 # не прочтёт, и остановка (и перезапуск после падения) ждала бы её до SIGKILL
 Delegate=yes
 ExecStop=-/bin/sh -c 'echo 0 > /sys/fs/cgroup/system.slice/naomi-shell.service/desk/cgroup.freeze'
+# ядро без cgroup.freeze (Redmi sweet) — морозильник v1: замороженной там программе не дойдёт и SIGKILL
+ExecStop=-/bin/sh -c '[ ! -w /dev/freezer/desk/freezer.state ] || echo THAWED > /dev/freezer/desk/freezer.state'
 Restart=on-failure
 RestartSec=1
 # 75 — оболочка просит перезапуск (новая ширина кадра из «Настроек»): не падение
@@ -211,6 +219,26 @@ Nice=10
 WantedBy=multi-user.target
 EOF
 
+    # VPN (docs/VPN.md): Xray со входом TUN; запускает и останавливает naomid (org.naomi.Phone.Vpn), в загрузку не
+    # включена. От phablet (его Xray и базы — в закрытом для других доме) и только с сетевыми правами: TUN, маршруты,
+    # привязка сокетов к интерфейсу (SO_BINDTODEVICE). Журнал Xray — warning, без журнала доступа: адреса сайтов не
+    # пишем
+    cat > "$UNITS/naomi-vpn.service" <<'EOF'
+[Unit]
+Description=NaomiPhone VPN (Xray)
+After=network-online.target
+
+[Service]
+User=phablet
+Environment=XRAY_LOCATION_ASSET=/home/phablet/naomi/opt/xray
+ExecStart=/home/phablet/naomi/opt/xray/xray run -c /run/naomi/vpn/config.json
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=2
+EOF
+
     systemctl mask repowerd.service >/dev/null
     # «новости дня» Ubuntu: раз в сутки ходит на сервер Canonical за текстом для входа в консоль — показывать его негде
     # (mask, а не disable: таймер включён ссылкой в /usr/lib — после перезагрузки disable с него слетал)
@@ -232,8 +260,10 @@ uninstall)
     echo 0 > "$CHG/charge_start_level" 2>/dev/null || true
     echo 100 > "$CHG/charge_stop_level" 2>/dev/null || true
     echo 1 > "$CHG/bd_temp_dry_run" 2>/dev/null || true
+    systemctl stop naomi-vpn.service 2>/dev/null || true
+    rm -f /run/NetworkManager/conf.d/95-naomi-vpn.conf
     rm -f "$UNITS/naomi-shell.service" "$UNITS/naomi-safe.service" "$UNITS/naomid.service" "$UNITS/naomi-blackbox.service" \
-          /etc/systemd/logind.conf.d/90-naomi.conf /etc/systemd/journald.conf.d/90-naomi.conf "$BUS_POLICY" "$TOUCH_RULE" \
+          "$UNITS/naomi-vpn.service" /etc/systemd/logind.conf.d/90-naomi.conf /etc/systemd/journald.conf.d/90-naomi.conf "$BUS_POLICY" "$TOUCH_RULE" \
           "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN"
     nmcli general reload conf >/dev/null 2>&1 || true
     nmcli device set wlan1 managed yes >/dev/null 2>&1 || true

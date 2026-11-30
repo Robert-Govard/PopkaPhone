@@ -17,7 +17,7 @@ Item {
     property bool still                 // открыты, и переход оболочки закончился
     property bool hudOn
     signal hudToggled()
-    property string section: ""         // "" — главная, "wifi", "bluetooth", "screens"
+    property string section: ""         // "" — главная, "wifi", "bluetooth", "screens", "vpn"
     property string shown: ""           // раздел на экране: остаётся, пока он уходит обратно
     property bool instant: false        // смена раздела без перехода (страница спрятана)
     onSectionChanged: {
@@ -153,6 +153,7 @@ Item {
                 onWifiRequested: root.section = "wifi"
                 onBluetoothRequested: root.section = "bluetooth"
                 onScreensRequested: root.section = "screens"
+                onVpnRequested: root.section = "vpn"
             }
             Rectangle { width: parent.width; height: 1; color: Theme.surfaceHigh }
             Column {   // рабочий стол: на какие экраны выведен (docs/SCREENS.md)
@@ -272,6 +273,17 @@ Item {
         visible: secAx.newAlpha > 0 && root.shown === "bluetooth"
         active: root.open && root.section === "bluetooth"
         inUse: root.shown === "bluetooth"
+        onBackRequested: root.back()
+    }
+    VpnPage {
+        width: parent.width
+        height: parent.height
+        x: secAx.newDelta
+        opacity: secAx.newAlpha
+        visible: secAx.newAlpha > 0 && root.shown === "vpn"
+        active: root.open && root.section === "vpn"
+        inUse: root.shown === "vpn"
+        keyboardHeight: root.keyboardHeight
         onBackRequested: root.back()
     }
     ScreensPage {
